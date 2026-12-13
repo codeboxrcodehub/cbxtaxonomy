@@ -92,7 +92,7 @@ class CBXTaxonomyHelper {
 			require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		}
 
-		$url = 'https://comforthrm.com/product_updates.json'; // Replace with your remote JSON file URL
+		$url = 'https://comforterp.com/product_updates.json'; // Replace with your remote JSON file URL
 		
 		// Fetch the remote JSON file
 		$response = wp_remote_get( $url );
@@ -137,7 +137,7 @@ class CBXTaxonomyHelper {
 		}
 
 		// Fetch detailed plugin information
-		$response = wp_remote_get( 'https://comforthrm.com/product_updates.json' ); // Replace with your API URL
+		$response = wp_remote_get( 'https://comforterp.com/product_updates.json' ); // Replace with your API URL
 
 		if ( is_wp_error( $response ) || wp_remote_retrieve_response_code( $response ) != 200 ) {
 			return $res;
