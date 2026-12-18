@@ -11,7 +11,6 @@
 namespace CbxTaxonomyScoped\Symfony\Component\Translation;
 
 use CbxTaxonomyScoped\Psr\Log\LoggerInterface;
-use CbxTaxonomyScoped\Symfony\Component\Translation\Exception\InvalidArgumentException;
 use CbxTaxonomyScoped\Symfony\Contracts\Translation\LocaleAwareInterface;
 use CbxTaxonomyScoped\Symfony\Contracts\Translation\TranslatorInterface;
 /**
@@ -19,18 +18,8 @@ use CbxTaxonomyScoped\Symfony\Contracts\Translation\TranslatorInterface;
  */
 class LoggingTranslator implements TranslatorInterface, TranslatorBagInterface, LocaleAwareInterface
 {
-    private TranslatorInterface $translator;
-    private LoggerInterface $logger;
-    /**
-     * @param TranslatorInterface&TranslatorBagInterface&LocaleAwareInterface $translator The translator must implement TranslatorBagInterface
-     */
-    public function __construct(TranslatorInterface $translator, LoggerInterface $logger)
+    public function __construct(private TranslatorInterface&TranslatorBagInterface&LocaleAwareInterface $translator, private LoggerInterface $logger)
     {
-        if (!$translator instanceof TranslatorBagInterface || !$translator instanceof LocaleAwareInterface) {
-            throw new InvalidArgumentException(\sprintf('The Translator "%s" must implement TranslatorInterface, TranslatorBagInterface and LocaleAwareInterface.', get_debug_type($translator)));
-        }
-        $this->translator = $translator;
-        $this->logger = $logger;
     }
     public function trans(?string $id, array $parameters = [], ?string $domain = null, ?string $locale = null): string
     {
@@ -38,10 +27,7 @@ class LoggingTranslator implements TranslatorInterface, TranslatorBagInterface, 
         $this->log($id, $domain, $locale);
         return $trans;
     }
-    /**
-     * @return void
-     */
-    public function setLocale(string $locale)
+    public function setLocale(string $locale): void
     {
         $prev = $this->translator->getLocale();
         $this->translator->setLocale($locale);
@@ -72,10 +58,7 @@ class LoggingTranslator implements TranslatorInterface, TranslatorBagInterface, 
         }
         return [];
     }
-    /**
-     * @return mixed
-     */
-    public function __call(string $method, array $args)
+    public function __call(string $method, array $args): mixed
     {
         return $this->translator->{$method}(...$args);
     }

@@ -3,6 +3,9 @@
 namespace CbxTaxonomyScoped\Illuminate\Database\Console\Seeds;
 
 use CbxTaxonomyScoped\Illuminate\Console\GeneratorCommand;
+use CbxTaxonomyScoped\Illuminate\Support\Str;
+use CbxTaxonomyScoped\Symfony\Component\Console\Attribute\AsCommand;
+#[AsCommand(name: 'make:seeder')]
 class SeederMakeCommand extends GeneratorCommand
 {
     /**
@@ -59,20 +62,19 @@ class SeederMakeCommand extends GeneratorCommand
      */
     protected function getPath($name)
     {
+        $name = str_replace('\\', '/', Str::replaceFirst($this->rootNamespace(), '', $name));
         if (is_dir($this->laravel->databasePath() . '/seeds')) {
             return $this->laravel->databasePath() . '/seeds/' . $name . '.php';
-        } else {
-            return $this->laravel->databasePath() . '/seeders/' . $name . '.php';
         }
+        return $this->laravel->databasePath() . '/seeders/' . $name . '.php';
     }
     /**
-     * Parse the class name and format according to the root namespace.
+     * Get the root namespace for the class.
      *
-     * @param  string  $name
      * @return string
      */
-    protected function qualifyClass($name)
+    protected function rootNamespace()
     {
-        return $name;
+        return 'Database\Seeders\\';
     }
 }

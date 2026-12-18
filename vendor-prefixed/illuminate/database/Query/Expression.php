@@ -2,40 +2,30 @@
 
 namespace CbxTaxonomyScoped\Illuminate\Database\Query;
 
-class Expression
+use CbxTaxonomyScoped\Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
+use CbxTaxonomyScoped\Illuminate\Database\Grammar;
+/**
+ * @template TValue of string|int|float
+ */
+class Expression implements ExpressionContract
 {
-    /**
-     * The value of the expression.
-     *
-     * @var mixed
-     */
-    protected $value;
     /**
      * Create a new raw query expression.
      *
-     * @param  mixed  $value
+     * @param  TValue  $value
      * @return void
      */
-    public function __construct($value)
+    public function __construct(protected $value)
     {
-        $this->value = $value;
     }
     /**
      * Get the value of the expression.
      *
-     * @return mixed
+     * @param  \Illuminate\Database\Grammar  $grammar
+     * @return TValue
      */
-    public function getValue()
+    public function getValue(Grammar $grammar)
     {
         return $this->value;
-    }
-    /**
-     * Get the value of the expression.
-     *
-     * @return string
-     */
-    public function __toString()
-    {
-        return (string) $this->getValue();
     }
 }

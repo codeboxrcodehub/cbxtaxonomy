@@ -4,12 +4,15 @@ namespace CbxTaxonomyScoped\Illuminate\Database\Console\Migrations;
 
 use CbxTaxonomyScoped\Illuminate\Console\Command;
 use CbxTaxonomyScoped\Illuminate\Console\ConfirmableTrait;
+use CbxTaxonomyScoped\Illuminate\Console\Prohibitable;
 use CbxTaxonomyScoped\Illuminate\Contracts\Events\Dispatcher;
 use CbxTaxonomyScoped\Illuminate\Database\Events\DatabaseRefreshed;
+use CbxTaxonomyScoped\Symfony\Component\Console\Attribute\AsCommand;
 use CbxTaxonomyScoped\Symfony\Component\Console\Input\InputOption;
+#[AsCommand(name: 'migrate:refresh')]
 class RefreshCommand extends Command
 {
-    use ConfirmableTrait;
+    use ConfirmableTrait, Prohibitable;
     /**
      * The console command name.
      *
@@ -29,8 +32,8 @@ class RefreshCommand extends Command
      */
     public function handle()
     {
-        if (!$this->confirmToProceed()) {
-            return 1;
+        if ($this->isProhibited() || !$this->confirmToProceed()) {
+            return Command::FAILURE;
         }
         // Next we'll gather some of the options so that we can have the right options
         // to pass to the commands. This includes options such as which database to
@@ -51,7 +54,7 @@ class RefreshCommand extends Command
         // them in succession. We'll also see if we need to re-seed the database.
         $this->call('migrate', array_filter(['--database' => $database, '--path' => $path, '--realpath' => $this->input->getOption('realpath'), '--force' => \true]));
         if ($this->laravel->bound(Dispatcher::class)) {
-            $this->laravel[Dispatcher::class]->dispatch(new DatabaseRefreshed());
+            $this->laravel[Dispatcher::class]->dispatch(new DatabaseRefreshed($database, $this->needsSeeding()));
         }
         if ($this->needsSeeding()) {
             $this->runSeeder($database);

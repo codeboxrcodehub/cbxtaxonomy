@@ -1,9 +1,9 @@
 === CBX Taxonomy ===
 Contributors: codeboxr, manchumahara
 Requires at least: 5.3
-Tested up to: 6.9
-Stable tag: 1.0.4
-License: MIT
+Tested up to: 7.2
+Stable tag: 1.0.5
+License: GPL-2.0+
 License URI: https://github.com/codeboxrcodehub/cbxtaxonomy/blob/master/LICENSE.txt
 
 WordPress helper plugin for creating custom taxonomy (category, tag) inside WordPress
@@ -29,6 +29,11 @@ The following software is required to develop using CBXTaxonomy:
 
 
 == Changelog ==
+= 1.0.5 =
+* [updated] Checked with WordPress 7.2
+* [fixed] Fixed db connection params config when mysql port is not default, 100% dynamic based on WordPress Config
+* [fixed] License was different in different files, now set to GPL-2.0+ everywhere
+
 = 1.0.4 =
 * [fixed] SQL error for default value bug fixed
 

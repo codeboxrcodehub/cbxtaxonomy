@@ -4,7 +4,9 @@ namespace CbxTaxonomyScoped\Illuminate\Database\Console\Migrations;
 
 use CbxTaxonomyScoped\Illuminate\Console\Command;
 use CbxTaxonomyScoped\Illuminate\Database\Migrations\MigrationRepositoryInterface;
+use CbxTaxonomyScoped\Symfony\Component\Console\Attribute\AsCommand;
 use CbxTaxonomyScoped\Symfony\Component\Console\Input\InputOption;
+#[AsCommand(name: 'migrate:install')]
 class InstallCommand extends Command
 {
     /**
@@ -45,7 +47,7 @@ class InstallCommand extends Command
     {
         $this->repository->setSource($this->input->getOption('database'));
         $this->repository->createRepository();
-        $this->info('Migration table created successfully.');
+        $this->components->info('Migration table created successfully.');
     }
     /**
      * Get the console command options.

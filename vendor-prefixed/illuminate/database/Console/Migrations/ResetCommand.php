@@ -2,12 +2,16 @@
 
 namespace CbxTaxonomyScoped\Illuminate\Database\Console\Migrations;
 
+use CbxTaxonomyScoped\Illuminate\Console\Command;
 use CbxTaxonomyScoped\Illuminate\Console\ConfirmableTrait;
+use CbxTaxonomyScoped\Illuminate\Console\Prohibitable;
 use CbxTaxonomyScoped\Illuminate\Database\Migrations\Migrator;
+use CbxTaxonomyScoped\Symfony\Component\Console\Attribute\AsCommand;
 use CbxTaxonomyScoped\Symfony\Component\Console\Input\InputOption;
+#[AsCommand(name: 'migrate:reset')]
 class ResetCommand extends BaseCommand
 {
-    use ConfirmableTrait;
+    use ConfirmableTrait, Prohibitable;
     /**
      * The console command name.
      *
@@ -44,15 +48,15 @@ class ResetCommand extends BaseCommand
      */
     public function handle()
     {
-        if (!$this->confirmToProceed()) {
-            return 1;
+        if ($this->isProhibited() || !$this->confirmToProceed()) {
+            return Command::FAILURE;
         }
         return $this->migrator->usingConnection($this->option('database'), function () {
             // First, we'll make sure that the migration table actually exists before we
             // start trying to rollback and re-run all of the migrations. If it's not
             // present we'll just bail out with an info message for the developers.
             if (!$this->migrator->repositoryExists()) {
-                return $this->comment('Migration table not found.');
+                return $this->components->warn('Migration table not found.');
             }
             $this->migrator->setOutput($this->output)->reset($this->getMigrationPaths(), $this->option('pretend'));
         });

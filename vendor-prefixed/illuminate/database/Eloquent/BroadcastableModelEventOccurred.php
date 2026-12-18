@@ -6,6 +6,7 @@ use CbxTaxonomyScoped\Illuminate\Broadcasting\InteractsWithSockets;
 use CbxTaxonomyScoped\Illuminate\Broadcasting\PrivateChannel;
 use CbxTaxonomyScoped\Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use CbxTaxonomyScoped\Illuminate\Queue\SerializesModels;
+use CbxTaxonomyScoped\Illuminate\Support\Collection as BaseCollection;
 class BroadcastableModelEventOccurred implements ShouldBroadcast
 {
     use InteractsWithSockets, SerializesModels;
@@ -40,6 +41,12 @@ class BroadcastableModelEventOccurred implements ShouldBroadcast
      */
     public $queue;
     /**
+     * Indicates whether the job should be dispatched after all database transactions have committed.
+     *
+     * @var bool|null
+     */
+    public $afterCommit;
+    /**
      * Create a new event instance.
      *
      * @param  \Illuminate\Database\Eloquent\Model  $model
@@ -59,9 +66,7 @@ class BroadcastableModelEventOccurred implements ShouldBroadcast
     public function broadcastOn()
     {
         $channels = empty($this->channels) ? $this->model->broadcastOn($this->event) ?: [] : $this->channels;
-        return collect($channels)->map(function ($channel) {
-            return $channel instanceof Model ? new PrivateChannel($channel) : $channel;
-        })->all();
+        return (new BaseCollection($channels))->map(fn($channel) => $channel instanceof Model ? new PrivateChannel($channel) : $channel)->all();
     }
     /**
      * The name the event should broadcast as.

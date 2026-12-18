@@ -3,16 +3,19 @@
 namespace CbxTaxonomyScoped\Illuminate\Database\Concerns;
 
 use Closure;
+use CbxTaxonomyScoped\Illuminate\Database\DeadlockException;
 use RuntimeException;
 use Throwable;
 trait ManagesTransactions
 {
     /**
+     * @template TReturn of mixed
+     *
      * Execute a Closure within a transaction.
      *
-     * @param  \Closure  $callback
+     * @param  (\Closure(static): TReturn)  $callback
      * @param  int  $attempts
-     * @return mixed
+     * @return TReturn
      *
      * @throws \Throwable
      */
@@ -29,18 +32,18 @@ trait ManagesTransactions
                 $this->handleTransactionException($e, $currentAttempt, $attempts);
                 continue;
             }
+            $levelBeingCommitted = $this->transactions;
             try {
                 if ($this->transactions == 1) {
+                    $this->fireConnectionEvent('committing');
                     $this->getPdo()->commit();
                 }
                 $this->transactions = max(0, $this->transactions - 1);
-                if ($this->transactions == 0) {
-                    optional($this->transactionsManager)->commit($this->getName());
-                }
             } catch (Throwable $e) {
                 $this->handleCommitTransactionException($e, $currentAttempt, $attempts);
                 continue;
             }
+            $this->transactionsManager?->commit($this->getName(), $levelBeingCommitted, $this->transactions);
             $this->fireConnectionEvent('committed');
             return $callbackResult;
         }
@@ -62,8 +65,8 @@ trait ManagesTransactions
         // let the developer handle it in another way. We will decrement too.
         if ($this->causedByConcurrencyError($e) && $this->transactions > 1) {
             $this->transactions--;
-            optional($this->transactionsManager)->rollback($this->getName(), $this->transactions);
-            throw $e;
+            $this->transactionsManager?->rollback($this->getName(), $this->transactions);
+            throw new DeadlockException($e->getMessage(), is_int($e->getCode()) ? $e->getCode() : 0, $e);
         }
         // If there was an exception we will rollback this transaction and then we
         // can check if we have exceeded the maximum attempt count for this and
@@ -83,9 +86,12 @@ trait ManagesTransactions
      */
     public function beginTransaction()
     {
+        foreach ($this->beforeStartingTransaction as $callback) {
+            $callback($this);
+        }
         $this->createTransaction();
         $this->transactions++;
-        optional($this->transactionsManager)->begin($this->getName(), $this->transactions);
+        $this->transactionsManager?->begin($this->getName(), $this->transactions);
         $this->fireConnectionEvent('beganTransaction');
     }
     /**
@@ -145,13 +151,12 @@ trait ManagesTransactions
      */
     public function commit()
     {
-        if ($this->transactions == 1) {
+        if ($this->transactionLevel() == 1) {
+            $this->fireConnectionEvent('committing');
             $this->getPdo()->commit();
         }
-        $this->transactions = max(0, $this->transactions - 1);
-        if ($this->transactions == 0) {
-            optional($this->transactionsManager)->commit($this->getName());
-        }
+        [$levelBeingCommitted, $this->transactions] = [$this->transactions, max(0, $this->transactions - 1)];
+        $this->transactionsManager?->commit($this->getName(), $levelBeingCommitted, $this->transactions);
         $this->fireConnectionEvent('committed');
     }
     /**
@@ -201,7 +206,7 @@ trait ManagesTransactions
             $this->handleRollBackException($e);
         }
         $this->transactions = $toLevel;
-        optional($this->transactionsManager)->rollback($this->getName(), $this->transactions);
+        $this->transactionsManager?->rollback($this->getName(), $this->transactions);
         $this->fireConnectionEvent('rollingBack');
     }
     /**
@@ -215,7 +220,10 @@ trait ManagesTransactions
     protected function performRollBack($toLevel)
     {
         if ($toLevel == 0) {
-            $this->getPdo()->rollBack();
+            $pdo = $this->getPdo();
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
         } elseif ($this->queryGrammar->supportsSavepoints()) {
             $this->getPdo()->exec($this->queryGrammar->compileSavepointRollBack('trans' . ($toLevel + 1)));
         }
@@ -232,7 +240,7 @@ trait ManagesTransactions
     {
         if ($this->causedByLostConnection($e)) {
             $this->transactions = 0;
-            optional($this->transactionsManager)->rollback($this->getName(), $this->transactions);
+            $this->transactionsManager?->rollback($this->getName(), $this->transactions);
         }
         throw $e;
     }

@@ -19,7 +19,9 @@ class MySqlSchemaState extends SchemaState
     {
         $this->executeDumpProcess($this->makeProcess($this->baseDumpCommand() . ' --routines --result-file="${:LARAVEL_LOAD_PATH}" --no-data'), $this->output, array_merge($this->baseVariables($this->connection->getConfig()), ['LARAVEL_LOAD_PATH' => $path]));
         $this->removeAutoIncrementingState($path);
-        $this->appendMigrationData($path);
+        if ($this->hasMigrationTable()) {
+            $this->appendMigrationData($path);
+        }
     }
     /**
      * Remove the auto-incrementing state from the given schema dump.
@@ -39,7 +41,7 @@ class MySqlSchemaState extends SchemaState
      */
     protected function appendMigrationData(string $path)
     {
-        $process = $this->executeDumpProcess($this->makeProcess($this->baseDumpCommand() . ' ' . $this->migrationTable . ' --no-create-info --skip-extended-insert --skip-routines --compact'), null, array_merge($this->baseVariables($this->connection->getConfig()), []));
+        $process = $this->executeDumpProcess($this->makeProcess($this->baseDumpCommand() . ' ' . $this->getMigrationTable() . ' --no-create-info --skip-extended-insert --skip-routines --compact --complete-insert'), null, array_merge($this->baseVariables($this->connection->getConfig()), []));
         $this->files->append($path, $process->getOutput());
     }
     /**
@@ -75,7 +77,11 @@ class MySqlSchemaState extends SchemaState
     protected function connectionString()
     {
         $value = ' --user="${:LARAVEL_LOAD_USER}" --password="${:LARAVEL_LOAD_PASSWORD}"';
-        $value .= $this->connection->getConfig()['unix_socket'] ?? \false ? ' --socket="${:LARAVEL_LOAD_SOCKET}"' : ' --host="${:LARAVEL_LOAD_HOST}" --port="${:LARAVEL_LOAD_PORT}"';
+        $config = $this->connection->getConfig();
+        $value .= $config['unix_socket'] ?? \false ? ' --socket="${:LARAVEL_LOAD_SOCKET}"' : ' --host="${:LARAVEL_LOAD_HOST}" --port="${:LARAVEL_LOAD_PORT}"';
+        if (isset($config['options'][\PDO::MYSQL_ATTR_SSL_CA])) {
+            $value .= ' --ssl-ca="${:LARAVEL_LOAD_SSL_CA}"';
+        }
         return $value;
     }
     /**
@@ -86,8 +92,8 @@ class MySqlSchemaState extends SchemaState
      */
     protected function baseVariables(array $config)
     {
-        $config['host'] = $config['host'] ?? '';
-        return ['LARAVEL_LOAD_SOCKET' => $config['unix_socket'] ?? '', 'LARAVEL_LOAD_HOST' => is_array($config['host']) ? $config['host'][0] : $config['host'], 'LARAVEL_LOAD_PORT' => $config['port'] ?? '', 'LARAVEL_LOAD_USER' => $config['username'], 'LARAVEL_LOAD_PASSWORD' => $config['password'] ?? '', 'LARAVEL_LOAD_DATABASE' => $config['database']];
+        $config['host'] ??= '';
+        return ['LARAVEL_LOAD_SOCKET' => $config['unix_socket'] ?? '', 'LARAVEL_LOAD_HOST' => is_array($config['host']) ? $config['host'][0] : $config['host'], 'LARAVEL_LOAD_PORT' => $config['port'] ?? '', 'LARAVEL_LOAD_USER' => $config['username'], 'LARAVEL_LOAD_PASSWORD' => $config['password'] ?? '', 'LARAVEL_LOAD_DATABASE' => $config['database'], 'LARAVEL_LOAD_SSL_CA' => $config['options'][\PDO::MYSQL_ATTR_SSL_CA] ?? ''];
     }
     /**
      * Execute the given dump process.
@@ -95,18 +101,22 @@ class MySqlSchemaState extends SchemaState
      * @param  \Symfony\Component\Process\Process  $process
      * @param  callable  $output
      * @param  array  $variables
+     * @param  int  $depth
      * @return \Symfony\Component\Process\Process
      */
-    protected function executeDumpProcess(Process $process, $output, array $variables)
+    protected function executeDumpProcess(Process $process, $output, array $variables, int $depth = 0)
     {
+        if ($depth > 30) {
+            throw new Exception('Dump execution exceeded maximum depth of 30.');
+        }
         try {
             $process->setTimeout(null)->mustRun($output, $variables);
         } catch (Exception $e) {
             if (Str::contains($e->getMessage(), ['column-statistics', 'column_statistics'])) {
-                return $this->executeDumpProcess(Process::fromShellCommandLine(str_replace(' --column-statistics=0', '', $process->getCommandLine())), $output, $variables);
+                return $this->executeDumpProcess(Process::fromShellCommandLine(str_replace(' --column-statistics=0', '', $process->getCommandLine())), $output, $variables, $depth + 1);
             }
-            if (Str::contains($e->getMessage(), ['set-gtid-purged'])) {
-                return $this->executeDumpProcess(Process::fromShellCommandLine(str_replace(' --set-gtid-purged=OFF', '', $process->getCommandLine())), $output, $variables);
+            if (str_contains($e->getMessage(), 'set-gtid-purged')) {
+                return $this->executeDumpProcess(Process::fromShellCommandLine(str_replace(' --set-gtid-purged=OFF', '', $process->getCommandLine())), $output, $variables, $depth + 1);
             }
             throw $e;
         }

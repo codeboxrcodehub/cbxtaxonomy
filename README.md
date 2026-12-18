@@ -19,4 +19,4 @@ The following software is required to develop using CBXTaxonomy:
 
 ## Licence
 
-[MIT](https://github.com/codeboxrcodehub/cbxtaxonomy/blob/master/LICENSE.txt)
+[GPL-2.0+](https://github.com/codeboxrcodehub/cbxtaxonomy/blob/master/LICENSE.txt)

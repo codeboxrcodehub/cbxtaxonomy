@@ -4,7 +4,14 @@ namespace CbxTaxonomyScoped\Illuminate\Database\Eloquent\Casts;
 
 use ArrayObject as BaseArrayObject;
 use CbxTaxonomyScoped\Illuminate\Contracts\Support\Arrayable;
+use CbxTaxonomyScoped\Illuminate\Support\Collection;
 use JsonSerializable;
+/**
+ * @template TKey of array-key
+ * @template TItem
+ *
+ * @extends  \ArrayObject<TKey, TItem>
+ */
 class ArrayObject extends BaseArrayObject implements Arrayable, JsonSerializable
 {
     /**
@@ -14,7 +21,7 @@ class ArrayObject extends BaseArrayObject implements Arrayable, JsonSerializable
      */
     public function collect()
     {
-        return collect($this->getArrayCopy());
+        return new Collection($this->getArrayCopy());
     }
     /**
      * Get the instance as an array.
@@ -30,8 +37,7 @@ class ArrayObject extends BaseArrayObject implements Arrayable, JsonSerializable
      *
      * @return array
      */
-    #[\ReturnTypeWillChange]
-    public function jsonSerialize()
+    public function jsonSerialize(): array
     {
         return $this->getArrayCopy();
     }

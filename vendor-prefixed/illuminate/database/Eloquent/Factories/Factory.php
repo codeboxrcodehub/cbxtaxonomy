@@ -8,12 +8,20 @@ use CbxTaxonomyScoped\Illuminate\Container\Container;
 use CbxTaxonomyScoped\Illuminate\Contracts\Foundation\Application;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Model;
+use CbxTaxonomyScoped\Illuminate\Database\Eloquent\SoftDeletes;
+use CbxTaxonomyScoped\Illuminate\Support\Carbon;
 use CbxTaxonomyScoped\Illuminate\Support\Collection;
+use CbxTaxonomyScoped\Illuminate\Support\Enumerable;
 use CbxTaxonomyScoped\Illuminate\Support\Str;
 use CbxTaxonomyScoped\Illuminate\Support\Traits\Conditionable;
 use CbxTaxonomyScoped\Illuminate\Support\Traits\ForwardsCalls;
 use CbxTaxonomyScoped\Illuminate\Support\Traits\Macroable;
 use Throwable;
+/**
+ * @template TModel of \Illuminate\Database\Eloquent\Model
+ *
+ * @method $this trashed()
+ */
 abstract class Factory
 {
     use Conditionable, ForwardsCalls, Macroable {
@@ -22,7 +30,7 @@ abstract class Factory
     /**
      * The name of the factory's corresponding model.
      *
-     * @var string|null
+     * @var class-string<TModel>
      */
     protected $model;
     /**
@@ -50,6 +58,12 @@ abstract class Factory
      */
     protected $for;
     /**
+     * The model instances to always use when creating relationships.
+     *
+     * @var \Illuminate\Support\Collection
+     */
+    protected $recycle;
+    /**
      * The "after making" callbacks that will be applied to the model.
      *
      * @var \Illuminate\Support\Collection
@@ -62,9 +76,15 @@ abstract class Factory
      */
     protected $afterCreating;
     /**
+     * Whether relationships should not be automatically created.
+     *
+     * @var bool
+     */
+    protected $expandRelationships = \true;
+    /**
      * The name of the database connection that will be used to create the models.
      *
-     * @var string
+     * @var string|null
      */
     protected $connection;
     /**
@@ -78,13 +98,19 @@ abstract class Factory
      *
      * @var string
      */
-    protected static $namespace = 'Database\Factories\\';
+    public static $namespace = 'Database\Factories\\';
     /**
-     * The default model name resolver.
+     * @deprecated use $modelNameResolvers
      *
-     * @var callable
+     * @var callable(self): class-string<TModel>
      */
     protected static $modelNameResolver;
+    /**
+     * The default model name resolvers.
+     *
+     * @var array<class-string, callable(self): class-string<TModel>>
+     */
+    protected static $modelNameResolvers = [];
     /**
      * The factory name resolver.
      *
@@ -101,29 +127,33 @@ abstract class Factory
      * @param  \Illuminate\Support\Collection|null  $afterMaking
      * @param  \Illuminate\Support\Collection|null  $afterCreating
      * @param  string|null  $connection
+     * @param  \Illuminate\Support\Collection|null  $recycle
+     * @param  bool  $expandRelationships
      * @return void
      */
-    public function __construct($count = null, ?Collection $states = null, ?Collection $has = null, ?Collection $for = null, ?Collection $afterMaking = null, ?Collection $afterCreating = null, $connection = null)
+    public function __construct($count = null, ?Collection $states = null, ?Collection $has = null, ?Collection $for = null, ?Collection $afterMaking = null, ?Collection $afterCreating = null, $connection = null, ?Collection $recycle = null, bool $expandRelationships = \true)
     {
         $this->count = $count;
-        $this->states = $states ?: new Collection();
-        $this->has = $has ?: new Collection();
-        $this->for = $for ?: new Collection();
-        $this->afterMaking = $afterMaking ?: new Collection();
-        $this->afterCreating = $afterCreating ?: new Collection();
+        $this->states = $states ?? new Collection();
+        $this->has = $has ?? new Collection();
+        $this->for = $for ?? new Collection();
+        $this->afterMaking = $afterMaking ?? new Collection();
+        $this->afterCreating = $afterCreating ?? new Collection();
         $this->connection = $connection;
+        $this->recycle = $recycle ?? new Collection();
         $this->faker = $this->withFaker();
+        $this->expandRelationships = $expandRelationships;
     }
     /**
      * Define the model's default state.
      *
-     * @return array
+     * @return array<string, mixed>
      */
     abstract public function definition();
     /**
      * Get a new factory instance for the given attributes.
      *
-     * @param  callable|array  $attributes
+     * @param  (callable(array<string, mixed>): array<string, mixed>)|array<string, mixed>  $attributes
      * @return static
      */
     public static function new($attributes = [])
@@ -143,7 +173,7 @@ abstract class Factory
     /**
      * Configure the factory.
      *
-     * @return $this
+     * @return static
      */
     public function configure()
     {
@@ -152,9 +182,9 @@ abstract class Factory
     /**
      * Get the raw attributes generated by the factory.
      *
-     * @param  array  $attributes
+     * @param  (callable(array<string, mixed>): array<string, mixed>)|array<string, mixed>  $attributes
      * @param  \Illuminate\Database\Eloquent\Model|null  $parent
-     * @return array
+     * @return array<int|string, mixed>
      */
     public function raw($attributes = [], ?Model $parent = null)
     {
@@ -168,18 +198,18 @@ abstract class Factory
     /**
      * Create a single model and persist it to the database.
      *
-     * @param  array  $attributes
-     * @return \Illuminate\Database\Eloquent\Model
+     * @param  (callable(array<string, mixed>): array<string, mixed>)|array<string, mixed>  $attributes
+     * @return TModel
      */
     public function createOne($attributes = [])
     {
         return $this->count(null)->create($attributes);
     }
     /**
-     * Create a single model and persist it to the database.
+     * Create a single model and persist it to the database without dispatching any model events.
      *
-     * @param  array  $attributes
-     * @return \Illuminate\Database\Eloquent\Model
+     * @param  (callable(array<string, mixed>): array<string, mixed>)|array<string, mixed>  $attributes
+     * @return TModel
      */
     public function createOneQuietly($attributes = [])
     {
@@ -188,33 +218,36 @@ abstract class Factory
     /**
      * Create a collection of models and persist them to the database.
      *
-     * @param  iterable  $records
-     * @return \Illuminate\Database\Eloquent\Collection
+     * @param  int|null|iterable<int, array<string, mixed>>  $records
+     * @return \Illuminate\Database\Eloquent\Collection<int, TModel>
      */
-    public function createMany(iterable $records)
+    public function createMany(int|iterable|null $records = null)
     {
-        return new EloquentCollection(collect($records)->map(function ($record) {
+        $records ??= $this->count ?? 1;
+        $this->count = null;
+        if (is_numeric($records)) {
+            $records = array_fill(0, $records, []);
+        }
+        return new EloquentCollection((new Collection($records))->map(function ($record) {
             return $this->state($record)->create();
         }));
     }
     /**
-     * Create a collection of models and persist them to the database.
+     * Create a collection of models and persist them to the database without dispatching any model events.
      *
-     * @param  iterable  $records
-     * @return \Illuminate\Database\Eloquent\Collection
+     * @param  int|null|iterable<int, array<string, mixed>>  $records
+     * @return \Illuminate\Database\Eloquent\Collection<int, TModel>
      */
-    public function createManyQuietly(iterable $records)
+    public function createManyQuietly(int|iterable|null $records = null)
     {
-        return Model::withoutEvents(function () use ($records) {
-            return $this->createMany($records);
-        });
+        return Model::withoutEvents(fn() => $this->createMany($records));
     }
     /**
      * Create a collection of models and persist them to the database.
      *
-     * @param  array  $attributes
+     * @param  (callable(array<string, mixed>): array<string, mixed>)|array<string, mixed>  $attributes
      * @param  \Illuminate\Database\Eloquent\Model|null  $parent
-     * @return \Illuminate\Database\Eloquent\Collection|\Illuminate\Database\Eloquent\Model
+     * @return \Illuminate\Database\Eloquent\Collection<int, TModel>|TModel
      */
     public function create($attributes = [], ?Model $parent = null)
     {
@@ -223,8 +256,8 @@ abstract class Factory
         }
         $results = $this->make($attributes, $parent);
         if ($results instanceof Model) {
-            $this->store(collect([$results]));
-            $this->callAfterCreating(collect([$results]), $parent);
+            $this->store(new Collection([$results]));
+            $this->callAfterCreating(new Collection([$results]), $parent);
         } else {
             $this->store($results);
             $this->callAfterCreating($results, $parent);
@@ -232,35 +265,31 @@ abstract class Factory
         return $results;
     }
     /**
-     * Create a collection of models and persist them to the database.
+     * Create a collection of models and persist them to the database without dispatching any model events.
      *
-     * @param  array  $attributes
+     * @param  (callable(array<string, mixed>): array<string, mixed>)|array<string, mixed>  $attributes
      * @param  \Illuminate\Database\Eloquent\Model|null  $parent
-     * @return \Illuminate\Database\Eloquent\Collection|\Illuminate\Database\Eloquent\Model
+     * @return \Illuminate\Database\Eloquent\Collection<int, TModel>|TModel
      */
     public function createQuietly($attributes = [], ?Model $parent = null)
     {
-        return Model::withoutEvents(function () use ($attributes, $parent) {
-            return $this->create($attributes, $parent);
-        });
+        return Model::withoutEvents(fn() => $this->create($attributes, $parent));
     }
     /**
      * Create a callback that persists a model in the database when invoked.
      *
-     * @param  array  $attributes
+     * @param  array<string, mixed>  $attributes
      * @param  \Illuminate\Database\Eloquent\Model|null  $parent
-     * @return \Closure
+     * @return \Closure(): (\Illuminate\Database\Eloquent\Collection<int, TModel>|TModel)
      */
     public function lazy(array $attributes = [], ?Model $parent = null)
     {
-        return function () use ($attributes, $parent) {
-            return $this->create($attributes, $parent);
-        };
+        return fn() => $this->create($attributes, $parent);
     }
     /**
      * Set the connection name on the results and store them.
      *
-     * @param  \Illuminate\Support\Collection  $results
+     * @param  \Illuminate\Support\Collection<int, \Illuminate\Database\Eloquent\Model>  $results
      * @return void
      */
     protected function store(Collection $results)
@@ -270,6 +299,11 @@ abstract class Factory
                 $model->setConnection($model->newQueryWithoutScopes()->getConnection()->getName());
             }
             $model->save();
+            foreach ($model->getRelations() as $name => $items) {
+                if ($items instanceof Enumerable && $items->isEmpty()) {
+                    $model->unsetRelation($name);
+                }
+            }
             $this->createChildren($model);
         });
     }
@@ -283,15 +317,15 @@ abstract class Factory
     {
         Model::unguarded(function () use ($model) {
             $this->has->each(function ($has) use ($model) {
-                $has->createFor($model);
+                $has->recycle($this->recycle)->createFor($model);
             });
         });
     }
     /**
      * Make a single instance of the model.
      *
-     * @param  callable|array  $attributes
-     * @return \Illuminate\Database\Eloquent\Model
+     * @param  (callable(array<string, mixed>): array<string, mixed>)|array<string, mixed>  $attributes
+     * @return TModel
      */
     public function makeOne($attributes = [])
     {
@@ -300,9 +334,9 @@ abstract class Factory
     /**
      * Create a collection of models.
      *
-     * @param  array  $attributes
+     * @param  (callable(array<string, mixed>): array<string, mixed>)|array<string, mixed>  $attributes
      * @param  \Illuminate\Database\Eloquent\Model|null  $parent
-     * @return \Illuminate\Database\Eloquent\Collection|\Illuminate\Database\Eloquent\Model
+     * @return \Illuminate\Database\Eloquent\Collection<int, TModel>|TModel
      */
     public function make($attributes = [], ?Model $parent = null)
     {
@@ -311,7 +345,7 @@ abstract class Factory
         }
         if ($this->count === null) {
             return tap($this->makeInstance($parent), function ($instance) {
-                $this->callAfterMaking(collect([$instance]));
+                $this->callAfterMaking(new Collection([$instance]));
             });
         }
         if ($this->count < 1) {
@@ -375,10 +409,7 @@ abstract class Factory
      */
     protected function parentResolvers()
     {
-        $model = $this->newModel();
-        return $this->for->map(function (BelongsToRelationship $for) use ($model) {
-            return $for->attributesFor($model);
-        })->collapse()->all();
+        return $this->for->map(fn(BelongsToRelationship $for) => $for->recycle($this->recycle)->attributesFor($this->newModel()))->collapse()->all();
     }
     /**
      * Expand all attributes to their underlying values.
@@ -388,15 +419,20 @@ abstract class Factory
      */
     protected function expandAttributes(array $definition)
     {
-        return collect($definition)->map(function ($attribute, $key) use (&$definition) {
-            if (is_callable($attribute) && !is_string($attribute) && !is_array($attribute)) {
-                $attribute = $attribute($definition);
-            }
-            if ($attribute instanceof self) {
-                $attribute = $attribute->create()->getKey();
+        return (new Collection($definition))->map($evaluateRelations = function ($attribute) {
+            if (!$this->expandRelationships && $attribute instanceof self) {
+                $attribute = null;
+            } elseif ($attribute instanceof self) {
+                $attribute = $this->getRandomRecycledModel($attribute->modelName())?->getKey() ?? $attribute->recycle($this->recycle)->create()->getKey();
             } elseif ($attribute instanceof Model) {
                 $attribute = $attribute->getKey();
             }
+            return $attribute;
+        })->map(function ($attribute, $key) use (&$definition, $evaluateRelations) {
+            if (is_callable($attribute) && !is_string($attribute) && !is_array($attribute)) {
+                $attribute = $attribute($definition);
+            }
+            $attribute = $evaluateRelations($attribute);
             $definition[$key] = $attribute;
             return $attribute;
         })->all();
@@ -404,19 +440,28 @@ abstract class Factory
     /**
      * Add a new state transformation to the model definition.
      *
-     * @param  callable|array  $state
+     * @param  (callable(array<string, mixed>, TModel|null): array<string, mixed>)|array<string, mixed>  $state
      * @return static
      */
     public function state($state)
     {
-        return $this->newInstance(['states' => $this->states->concat([is_callable($state) ? $state : function () use ($state) {
-            return $state;
-        }])]);
+        return $this->newInstance(['states' => $this->states->concat([is_callable($state) ? $state : fn() => $state])]);
+    }
+    /**
+     * Set a single model attribute.
+     *
+     * @param  string|int  $key
+     * @param  mixed  $value
+     * @return static
+     */
+    public function set($key, $value)
+    {
+        return $this->state([$key => $value]);
     }
     /**
      * Add a new sequenced state transformation to the model definition.
      *
-     * @param  array  $sequence
+     * @param  mixed  ...$sequence
      * @return static
      */
     public function sequence(...$sequence)
@@ -424,9 +469,19 @@ abstract class Factory
         return $this->state(new Sequence(...$sequence));
     }
     /**
+     * Add a new sequenced state transformation to the model definition and update the pending creation count to the size of the sequence.
+     *
+     * @param  array  ...$sequence
+     * @return static
+     */
+    public function forEachSequence(...$sequence)
+    {
+        return $this->state(new Sequence(...$sequence))->count(count($sequence));
+    }
+    /**
      * Add a new cross joined sequenced state transformation to the model definition.
      *
-     * @param  array  $sequence
+     * @param  array  ...$sequence
      * @return static
      */
     public function crossJoinSequence(...$sequence)
@@ -442,7 +497,7 @@ abstract class Factory
      */
     public function has(self $factory, $relationship = null)
     {
-        return $this->newInstance(['has' => $this->has->concat([new Relationship($factory, $relationship ?: $this->guessRelationship($factory->modelName()))])]);
+        return $this->newInstance(['has' => $this->has->concat([new Relationship($factory, $relationship ?? $this->guessRelationship($factory->modelName()))])]);
     }
     /**
      * Attempt to guess the relationship name for a "has" relationship.
@@ -458,14 +513,14 @@ abstract class Factory
     /**
      * Define an attached relationship for the model.
      *
-     * @param  \Illuminate\Database\Eloquent\Factories\Factory|\Illuminate\Support\Collection|\Illuminate\Database\Eloquent\Model  $factory
-     * @param  callable|array  $pivot
+     * @param  \Illuminate\Database\Eloquent\Factories\Factory|\Illuminate\Support\Collection|\Illuminate\Database\Eloquent\Model|array  $factory
+     * @param  (callable(): array<string, mixed>)|array<string, mixed>  $pivot
      * @param  string|null  $relationship
      * @return static
      */
     public function hasAttached($factory, $pivot = [], $relationship = null)
     {
-        return $this->newInstance(['has' => $this->has->concat([new BelongsToManyRelationship($factory, $pivot, $relationship ?: Str::camel(Str::plural(class_basename($factory instanceof Factory ? $factory->modelName() : Collection::wrap($factory)->first()))))])]);
+        return $this->newInstance(['has' => $this->has->concat([new BelongsToManyRelationship($factory, $pivot, $relationship ?? Str::camel(Str::plural(class_basename($factory instanceof Factory ? $factory->modelName() : Collection::wrap($factory)->first()))))])]);
     }
     /**
      * Define a parent relationship for the model.
@@ -476,12 +531,35 @@ abstract class Factory
      */
     public function for($factory, $relationship = null)
     {
-        return $this->newInstance(['for' => $this->for->concat([new BelongsToRelationship($factory, $relationship ?: Str::camel(class_basename($factory instanceof Factory ? $factory->modelName() : $factory)))])]);
+        return $this->newInstance(['for' => $this->for->concat([new BelongsToRelationship($factory, $relationship ?? Str::camel(class_basename($factory instanceof Factory ? $factory->modelName() : $factory)))])]);
+    }
+    /**
+     * Provide model instances to use instead of any nested factory calls when creating relationships.
+     *
+     * @param  \Illuminate\Database\Eloquent\Model|\Illuminate\Support\Collection|array  $model
+     * @return static
+     */
+    public function recycle($model)
+    {
+        // Group provided models by the type and merge them into existing recycle collection
+        return $this->newInstance(['recycle' => $this->recycle->flatten()->merge(Collection::wrap($model instanceof Model ? func_get_args() : $model)->flatten())->groupBy(fn($model) => get_class($model))]);
+    }
+    /**
+     * Retrieve a random model of a given type from previously provided models to recycle.
+     *
+     * @template TClass of \Illuminate\Database\Eloquent\Model
+     *
+     * @param  class-string<TClass>  $modelClassName
+     * @return TClass|null
+     */
+    public function getRandomRecycledModel($modelClassName)
+    {
+        return $this->recycle->get($modelClassName)?->random();
     }
     /**
      * Add a new "after making" callback to the model definition.
      *
-     * @param  \Closure  $callback
+     * @param  \Closure(TModel): mixed  $callback
      * @return static
      */
     public function afterMaking(Closure $callback)
@@ -491,7 +569,7 @@ abstract class Factory
     /**
      * Add a new "after creating" callback to the model definition.
      *
-     * @param  \Closure  $callback
+     * @param  \Closure(TModel, \Illuminate\Database\Eloquent\Model|null): mixed  $callback
      * @return static
      */
     public function afterCreating(Closure $callback)
@@ -538,6 +616,24 @@ abstract class Factory
         return $this->newInstance(['count' => $count]);
     }
     /**
+     * Indicate that related parent models should not be created.
+     *
+     * @return static
+     */
+    public function withoutParents()
+    {
+        return $this->newInstance(['expandRelationships' => \false]);
+    }
+    /**
+     * Get the name of the database connection that is used to generate models.
+     *
+     * @return string
+     */
+    public function getConnectionName()
+    {
+        return $this->connection;
+    }
+    /**
      * Specify the database connection that should be used to generate models.
      *
      * @param  string  $connection
@@ -555,13 +651,13 @@ abstract class Factory
      */
     protected function newInstance(array $arguments = [])
     {
-        return new static(...array_values(array_merge(['count' => $this->count, 'states' => $this->states, 'has' => $this->has, 'for' => $this->for, 'afterMaking' => $this->afterMaking, 'afterCreating' => $this->afterCreating, 'connection' => $this->connection], $arguments)));
+        return new static(...array_values(array_merge(['count' => $this->count, 'states' => $this->states, 'has' => $this->has, 'for' => $this->for, 'afterMaking' => $this->afterMaking, 'afterCreating' => $this->afterCreating, 'connection' => $this->connection, 'recycle' => $this->recycle, 'expandRelationships' => $this->expandRelationships], $arguments)));
     }
     /**
      * Get a new model instance.
      *
-     * @param  array  $attributes
-     * @return \Illuminate\Database\Eloquent\Model
+     * @param  array<string, mixed>  $attributes
+     * @return TModel
      */
     public function newModel(array $attributes = [])
     {
@@ -571,27 +667,30 @@ abstract class Factory
     /**
      * Get the name of the model that is generated by the factory.
      *
-     * @return string
+     * @return class-string<TModel>
      */
     public function modelName()
     {
-        $resolver = static::$modelNameResolver ?: function (self $factory) {
-            $namespacedFactoryBasename = Str::replaceLast('Factory', '', Str::replaceFirst(static::$namespace, '', get_class($factory)));
+        if ($this->model !== null) {
+            return $this->model;
+        }
+        $resolver = static::$modelNameResolvers[static::class] ?? static::$modelNameResolvers[self::class] ?? static::$modelNameResolver ?? function (self $factory) {
+            $namespacedFactoryBasename = Str::replaceLast('Factory', '', Str::replaceFirst(static::$namespace, '', $factory::class));
             $factoryBasename = Str::replaceLast('Factory', '', class_basename($factory));
             $appNamespace = static::appNamespace();
             return class_exists($appNamespace . 'Models\\' . $namespacedFactoryBasename) ? $appNamespace . 'Models\\' . $namespacedFactoryBasename : $appNamespace . $factoryBasename;
         };
-        return $this->model ?: $resolver($this);
+        return $resolver($this);
     }
     /**
      * Specify the callback that should be invoked to guess model names based on factory names.
      *
-     * @param  callable  $callback
+     * @param  callable(self): class-string<TModel>  $callback
      * @return void
      */
     public static function guessModelNamesUsing(callable $callback)
     {
-        static::$modelNameResolver = $callback;
+        static::$modelNameResolvers[static::class] = $callback;
     }
     /**
      * Specify the default namespace that contains the application's model factories.
@@ -606,8 +705,10 @@ abstract class Factory
     /**
      * Get a new factory instance for the given model name.
      *
-     * @param  string  $modelName
-     * @return static
+     * @template TClass of \Illuminate\Database\Eloquent\Model
+     *
+     * @param  class-string<TClass>  $modelName
+     * @return \Illuminate\Database\Eloquent\Factories\Factory<TClass>
      */
     public static function factoryForModel(string $modelName)
     {
@@ -617,7 +718,7 @@ abstract class Factory
     /**
      * Specify the callback that should be invoked to guess factory names based on dynamic relationship names.
      *
-     * @param  callable  $callback
+     * @param  callable(class-string<\Illuminate\Database\Eloquent\Model>): class-string<\Illuminate\Database\Eloquent\Factories\Factory>  $callback
      * @return void
      */
     public static function guessFactoryNamesUsing(callable $callback)
@@ -636,12 +737,14 @@ abstract class Factory
     /**
      * Get the factory name for the given model name.
      *
-     * @param  string  $modelName
-     * @return string
+     * @template TClass of \Illuminate\Database\Eloquent\Model
+     *
+     * @param  class-string<TClass>  $modelName
+     * @return class-string<\Illuminate\Database\Eloquent\Factories\Factory<TClass>>
      */
     public static function resolveFactoryName(string $modelName)
     {
-        $resolver = static::$factoryNameResolver ?: function (string $modelName) {
+        $resolver = static::$factoryNameResolver ?? function (string $modelName) {
             $appNamespace = static::appNamespace();
             $modelName = Str::startsWith($modelName, $appNamespace . 'Models\\') ? Str::after($modelName, $appNamespace . 'Models\\') : Str::after($modelName, $appNamespace);
             return static::$namespace . $modelName . 'Factory';
@@ -657,9 +760,21 @@ abstract class Factory
     {
         try {
             return Container::getInstance()->make(Application::class)->getNamespace();
-        } catch (Throwable $e) {
+        } catch (Throwable) {
             return 'App\\';
         }
+    }
+    /**
+     * Flush the factory's global state.
+     *
+     * @return void
+     */
+    public static function flushState()
+    {
+        static::$modelNameResolver = null;
+        static::$modelNameResolvers = [];
+        static::$factoryNameResolver = null;
+        static::$namespace = 'Database\Factories\\';
     }
     /**
      * Proxy dynamic factory methods onto their proper methods.
@@ -673,19 +788,22 @@ abstract class Factory
         if (static::hasMacro($method)) {
             return $this->macroCall($method, $parameters);
         }
+        if ($method === 'trashed' && in_array(SoftDeletes::class, class_uses_recursive($this->modelName()))) {
+            return $this->state([$this->newModel()->getDeletedAtColumn() => $parameters[0] ?? Carbon::now()->subDay()]);
+        }
         if (!Str::startsWith($method, ['for', 'has'])) {
             static::throwBadMethodCallException($method);
         }
         $relationship = Str::camel(Str::substr($method, 3));
         $relatedModel = get_class($this->newModel()->{$relationship}()->getRelated());
         if (method_exists($relatedModel, 'newFactory')) {
-            $factory = $relatedModel::newFactory() ?: static::factoryForModel($relatedModel);
+            $factory = $relatedModel::newFactory() ?? static::factoryForModel($relatedModel);
         } else {
             $factory = static::factoryForModel($relatedModel);
         }
-        if (Str::startsWith($method, 'for')) {
+        if (str_starts_with($method, 'for')) {
             return $this->for($factory->state($parameters[0] ?? []), $relationship);
-        } elseif (Str::startsWith($method, 'has')) {
+        } elseif (str_starts_with($method, 'has')) {
             return $this->has($factory->count(is_numeric($parameters[0] ?? null) ? $parameters[0] : 1)->state(is_callable($parameters[0] ?? null) || is_array($parameters[0] ?? null) ? $parameters[0] : $parameters[1] ?? []), $relationship);
         }
     }

@@ -2,6 +2,7 @@
 
 namespace CbxTaxonomyScoped\Illuminate\Contracts\Validation;
 
+use CbxTaxonomyScoped\Illuminate\Validation\Validator;
 interface ValidatorAwareRule
 {
     /**
@@ -10,5 +11,5 @@ interface ValidatorAwareRule
      * @param  \Illuminate\Validation\Validator  $validator
      * @return $this
      */
-    public function setValidator($validator);
+    public function setValidator(Validator $validator);
 }

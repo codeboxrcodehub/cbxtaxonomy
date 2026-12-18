@@ -4,10 +4,11 @@ namespace CbxTaxonomyScoped\Illuminate\Support;
 
 use Countable;
 use CbxTaxonomyScoped\Illuminate\Contracts\Support\MessageBag as MessageBagContract;
+use Stringable;
 /**
  * @mixin \Illuminate\Contracts\Support\MessageBag
  */
-class ViewErrorBag implements Countable
+class ViewErrorBag implements Countable, Stringable
 {
     /**
      * The array of the view error bags.
@@ -70,8 +71,7 @@ class ViewErrorBag implements Countable
      *
      * @return int
      */
-    #[\ReturnTypeWillChange]
-    public function count()
+    public function count(): int
     {
         return $this->getBag('default')->count();
     }

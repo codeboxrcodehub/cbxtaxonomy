@@ -4,8 +4,11 @@ namespace CbxTaxonomyScoped\Illuminate\Database\Console;
 
 use CbxTaxonomyScoped\Illuminate\Console\Command;
 use CbxTaxonomyScoped\Illuminate\Support\ConfigurationUrlParser;
+use CbxTaxonomyScoped\Symfony\Component\Console\Attribute\AsCommand;
+use CbxTaxonomyScoped\Symfony\Component\Process\Exception\ProcessFailedException;
 use CbxTaxonomyScoped\Symfony\Component\Process\Process;
 use UnexpectedValueException;
+#[AsCommand(name: 'db')]
 class DbCommand extends Command
 {
     /**
@@ -30,9 +33,21 @@ class DbCommand extends Command
     public function handle()
     {
         $connection = $this->getConnection();
-        (new Process(array_merge([$this->getCommand($connection)], $this->commandArguments($connection)), null, $this->commandEnvironment($connection)))->setTimeout(null)->setTty(\true)->mustRun(function ($type, $buffer) {
-            $this->output->write($buffer);
-        });
+        if (!isset($connection['host']) && $connection['driver'] !== 'sqlite') {
+            $this->components->error('No host specified for this database connection.');
+            $this->line('  Use the <options=bold>[--read]</> and <options=bold>[--write]</> options to specify a read or write connection.');
+            $this->newLine();
+            return Command::FAILURE;
+        }
+        try {
+            (new Process(array_merge([$command = $this->getCommand($connection)], $this->commandArguments($connection)), null, $this->commandEnvironment($connection)))->setTimeout(null)->setTty(\true)->mustRun(function ($type, $buffer) {
+                $this->output->write($buffer);
+            });
+        } catch (ProcessFailedException $e) {
+            throw_unless($e->getProcess()->getExitCode() === 127, $e);
+            $this->error("{$command} not found in path.");
+            return Command::FAILURE;
+        }
         return 0;
     }
     /**
@@ -97,7 +112,7 @@ class DbCommand extends Command
      */
     public function getCommand(array $connection)
     {
-        return ['mysql' => 'mysql', 'pgsql' => 'psql', 'sqlite' => 'sqlite3', 'sqlsrv' => 'sqlcmd'][$connection['driver']];
+        return ['mysql' => 'mysql', 'mariadb' => 'mysql', 'pgsql' => 'psql', 'sqlite' => 'sqlite3', 'sqlsrv' => 'sqlcmd'][$connection['driver']];
     }
     /**
      * Get the arguments for the MySQL CLI.
@@ -108,6 +123,16 @@ class DbCommand extends Command
     protected function getMysqlArguments(array $connection)
     {
         return array_merge(['--host=' . $connection['host'], '--port=' . $connection['port'], '--user=' . $connection['username']], $this->getOptionalArguments(['password' => '--password=' . $connection['password'], 'unix_socket' => '--socket=' . ($connection['unix_socket'] ?? ''), 'charset' => '--default-character-set=' . ($connection['charset'] ?? '')], $connection), [$connection['database']]);
+    }
+    /**
+     * Get the arguments for the MariaDB CLI.
+     *
+     * @param  array  $connection
+     * @return array
+     */
+    protected function getMariaDbArguments(array $connection)
+    {
+        return $this->getMysqlArguments($connection);
     }
     /**
      * Get the arguments for the Postgres CLI.
@@ -137,7 +162,7 @@ class DbCommand extends Command
      */
     protected function getSqlsrvArguments(array $connection)
     {
-        return array_merge(...$this->getOptionalArguments(['database' => ['-d', $connection['database']], 'username' => ['-U', $connection['username']], 'password' => ['-P', $connection['password']], 'host' => ['-S', 'tcp:' . $connection['host'] . ($connection['port'] ? ',' . $connection['port'] : '')]], $connection));
+        return array_merge(...$this->getOptionalArguments(['database' => ['-d', $connection['database']], 'username' => ['-U', $connection['username']], 'password' => ['-P', $connection['password']], 'host' => ['-S', 'tcp:' . $connection['host'] . ($connection['port'] ? ',' . $connection['port'] : '')], 'trust_server_certificate' => ['-C']], $connection));
     }
     /**
      * Get the environment variables for the Postgres CLI.

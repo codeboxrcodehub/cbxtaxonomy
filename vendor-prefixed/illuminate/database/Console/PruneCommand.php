@@ -7,10 +7,15 @@ use CbxTaxonomyScoped\Illuminate\Contracts\Events\Dispatcher;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\MassPrunable;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Prunable;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\SoftDeletes;
+use CbxTaxonomyScoped\Illuminate\Database\Events\ModelPruningFinished;
+use CbxTaxonomyScoped\Illuminate\Database\Events\ModelPruningStarting;
 use CbxTaxonomyScoped\Illuminate\Database\Events\ModelsPruned;
+use CbxTaxonomyScoped\Illuminate\Support\Collection;
 use CbxTaxonomyScoped\Illuminate\Support\Str;
 use InvalidArgumentException;
+use CbxTaxonomyScoped\Symfony\Component\Console\Attribute\AsCommand;
 use CbxTaxonomyScoped\Symfony\Component\Finder\Finder;
+#[AsCommand(name: 'model:prune')]
 class PruneCommand extends Command
 {
     /**
@@ -21,6 +26,7 @@ class PruneCommand extends Command
     protected $signature = 'model:prune
                                 {--model=* : Class names of the models to be pruned}
                                 {--except=* : Class names of the models to be excluded from pruning}
+                                {--path=* : Absolute path(s) to directories where models are located}
                                 {--chunk=1000 : The number of models to retrieve per chunk of models to be deleted}
                                 {--pretend : Display the number of prunable records found instead of deleting them}';
     /**
@@ -39,7 +45,7 @@ class PruneCommand extends Command
     {
         $models = $this->models();
         if ($models->isEmpty()) {
-            $this->info('No prunable models found.');
+            $this->components->info('No prunable models found.');
             return;
         }
         if ($this->option('pretend')) {
@@ -48,18 +54,36 @@ class PruneCommand extends Command
             });
             return;
         }
-        $events->listen(ModelsPruned::class, function ($event) {
-            $this->info("{$event->count} [{$event->model}] records have been pruned.");
-        });
-        $models->each(function ($model) {
-            $instance = new $model();
-            $chunkSize = property_exists($instance, 'prunableChunkSize') ? $instance->prunableChunkSize : $this->option('chunk');
-            $total = $this->isPrunable($model) ? $instance->pruneAll($chunkSize) : 0;
-            if ($total == 0) {
-                $this->info("No prunable [{$model}] records found.");
+        $pruning = [];
+        $events->listen(ModelsPruned::class, function ($event) use (&$pruning) {
+            if (!in_array($event->model, $pruning)) {
+                $pruning[] = $event->model;
+                $this->newLine();
+                $this->components->info(sprintf('Pruning [%s] records.', $event->model));
             }
+            $this->components->twoColumnDetail($event->model, "{$event->count} records");
         });
+        $events->dispatch(new ModelPruningStarting($models->all()));
+        $models->each(function ($model) {
+            $this->pruneModel($model);
+        });
+        $events->dispatch(new ModelPruningFinished($models->all()));
         $events->forget(ModelsPruned::class);
+    }
+    /**
+     * Prune the given model.
+     *
+     * @param  string  $model
+     * @return void
+     */
+    protected function pruneModel(string $model)
+    {
+        $instance = new $model();
+        $chunkSize = property_exists($instance, 'prunableChunkSize') ? $instance->prunableChunkSize : $this->option('chunk');
+        $total = $this->isPrunable($model) ? $instance->pruneAll($chunkSize) : 0;
+        if ($total == 0) {
+            $this->components->info("No prunable [{$model}] records found.");
+        }
     }
     /**
      * Determine the models that should be pruned.
@@ -69,7 +93,7 @@ class PruneCommand extends Command
     protected function models()
     {
         if (!empty($models = $this->option('model'))) {
-            return collect($models)->filter(function ($model) {
+            return (new Collection($models))->filter(function ($model) {
                 return class_exists($model);
             })->values();
         }
@@ -77,7 +101,7 @@ class PruneCommand extends Command
         if (!empty($models) && !empty($except)) {
             throw new InvalidArgumentException('The --models and --except options cannot be combined.');
         }
-        return collect((new Finder())->in($this->getDefaultPath())->files()->name('*.php'))->map(function ($model) {
+        return (new Collection(Finder::create()->in($this->getPath())->files()->name('*.php')))->map(function ($model) {
             $namespace = $this->laravel->getNamespace();
             return $namespace . str_replace(['/', '.php'], ['\\', ''], Str::after($model->getRealPath(), realpath(app_path()) . \DIRECTORY_SEPARATOR));
         })->when(!empty($except), function ($models) use ($except) {
@@ -85,18 +109,21 @@ class PruneCommand extends Command
                 return in_array($model, $except);
             });
         })->filter(function ($model) {
-            return $this->isPrunable($model);
-        })->filter(function ($model) {
             return class_exists($model);
+        })->filter(function ($model) {
+            return $this->isPrunable($model);
         })->values();
     }
     /**
-     * Get the default path where models are located.
+     * Get the path where models are located.
      *
-     * @return string
+     * @return string[]|string
      */
-    protected function getDefaultPath()
+    protected function getPath()
     {
+        if (!empty($path = $this->option('path'))) {
+            return (new Collection($path))->map(fn($path) => base_path($path))->all();
+        }
         return app_path('Models');
     }
     /**
@@ -123,9 +150,9 @@ class PruneCommand extends Command
             $query->withTrashed();
         })->count();
         if ($count === 0) {
-            $this->info("No prunable [{$model}] records found.");
+            $this->components->info("No prunable [{$model}] records found.");
         } else {
-            $this->info("{$count} [{$model}] records will be pruned.");
+            $this->components->info("{$count} [{$model}] records will be pruned.");
         }
     }
 }

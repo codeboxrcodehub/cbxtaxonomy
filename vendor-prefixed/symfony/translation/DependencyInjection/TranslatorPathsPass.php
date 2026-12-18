@@ -35,10 +35,7 @@ class TranslatorPathsPass extends AbstractRecursivePass
      * @var array<string, array<string, bool>>
      */
     private array $controllers = [];
-    /**
-     * @return void
-     */
-    public function process(ContainerBuilder $container)
+    public function process(ContainerBuilder $container): void
     {
         if (!$container->hasDefinition('translator')) {
             return;

@@ -15,7 +15,7 @@ trait Prunable
     public function pruneAll(int $chunkSize = 1000)
     {
         $total = 0;
-        $this->prunable()->when(in_array(SoftDeletes::class, class_uses_recursive(get_class($this))), function ($query) {
+        $this->prunable()->when(in_array(SoftDeletes::class, class_uses_recursive(static::class)), function ($query) {
             $query->withTrashed();
         })->chunkById($chunkSize, function ($models) use (&$total) {
             $models->each->prune();
@@ -27,7 +27,7 @@ trait Prunable
     /**
      * Get the prunable model query.
      *
-     * @return \Illuminate\Database\Eloquent\Builder
+     * @return \Illuminate\Database\Eloquent\Builder<static>
      */
     public function prunable()
     {
@@ -41,7 +41,7 @@ trait Prunable
     public function prune()
     {
         $this->pruning();
-        return in_array(SoftDeletes::class, class_uses_recursive(get_class($this))) ? $this->forceDelete() : $this->delete();
+        return in_array(SoftDeletes::class, class_uses_recursive(static::class)) ? $this->forceDelete() : $this->delete();
     }
     /**
      * Prepare the model for pruning.

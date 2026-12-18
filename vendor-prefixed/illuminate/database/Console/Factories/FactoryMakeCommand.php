@@ -4,7 +4,10 @@ namespace CbxTaxonomyScoped\Illuminate\Database\Console\Factories;
 
 use CbxTaxonomyScoped\Illuminate\Console\GeneratorCommand;
 use CbxTaxonomyScoped\Illuminate\Support\Str;
+use CbxTaxonomyScoped\Illuminate\Support\Stringable;
+use CbxTaxonomyScoped\Symfony\Component\Console\Attribute\AsCommand;
 use CbxTaxonomyScoped\Symfony\Component\Console\Input\InputOption;
+#[AsCommand(name: 'make:factory')]
 class FactoryMakeCommand extends GeneratorCommand
 {
     /**
@@ -55,11 +58,7 @@ class FactoryMakeCommand extends GeneratorCommand
         $factory = class_basename(Str::ucfirst(str_replace('Factory', '', $name)));
         $namespaceModel = $this->option('model') ? $this->qualifyModel($this->option('model')) : $this->qualifyModel($this->guessModelName($name));
         $model = class_basename($namespaceModel);
-        if (Str::startsWith($namespaceModel, $this->rootNamespace() . 'Models')) {
-            $namespace = Str::beforeLast('Database\Factories\\' . Str::after($namespaceModel, $this->rootNamespace() . 'Models\\'), '\\');
-        } else {
-            $namespace = 'CbxTaxonomyScoped\Database\Factories';
-        }
+        $namespace = $this->getNamespace(Str::replaceFirst($this->rootNamespace(), 'Database\Factories\\', $this->qualifyClass($this->getNameInput())));
         $replace = ['{{ factoryNamespace }}' => $namespace, 'NamespacedDummyModel' => $namespaceModel, '{{ namespacedModel }}' => $namespaceModel, '{{namespacedModel}}' => $namespaceModel, 'DummyModel' => $model, '{{ model }}' => $model, '{{model}}' => $model, '{{ factory }}' => $factory, '{{factory}}' => $factory];
         return str_replace(array_keys($replace), array_values($replace), parent::buildClass($name));
     }
@@ -71,7 +70,7 @@ class FactoryMakeCommand extends GeneratorCommand
      */
     protected function getPath($name)
     {
-        $name = (string) Str::of($name)->replaceFirst($this->rootNamespace(), '')->finish('Factory');
+        $name = (new Stringable($name))->replaceFirst($this->rootNamespace(), '')->finish('Factory')->value();
         return $this->laravel->databasePath() . '/factories/' . str_replace('\\', '/', $name) . '.php';
     }
     /**
@@ -82,7 +81,7 @@ class FactoryMakeCommand extends GeneratorCommand
      */
     protected function guessModelName($name)
     {
-        if (Str::endsWith($name, 'Factory')) {
+        if (str_ends_with($name, 'Factory')) {
             $name = substr($name, 0, -7);
         }
         $modelName = $this->qualifyModel(Str::after($name, $this->rootNamespace()));

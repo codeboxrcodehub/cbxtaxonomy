@@ -17,20 +17,16 @@ use CbxTaxonomyScoped\Symfony\Component\Translation\Exception\LogicException;
  */
 class MessageCatalogue implements MessageCatalogueInterface, MetadataAwareInterface, CatalogueMetadataAwareInterface
 {
-    private array $messages = [];
     private array $metadata = [];
     private array $catalogueMetadata = [];
     private array $resources = [];
-    private string $locale;
     private ?MessageCatalogueInterface $fallbackCatalogue = null;
     private ?self $parent = null;
     /**
      * @param array $messages An array of messages classified by domain
      */
-    public function __construct(string $locale, array $messages = [])
+    public function __construct(private string $locale, private array $messages = [])
     {
-        $this->locale = $locale;
-        $this->messages = $messages;
     }
     public function getLocale(): string
     {
@@ -67,10 +63,7 @@ class MessageCatalogue implements MessageCatalogueInterface, MetadataAwareInterf
         }
         return $allMessages;
     }
-    /**
-     * @return void
-     */
-    public function set(string $id, string $translation, string $domain = 'messages')
+    public function set(string $id, string $translation, string $domain = 'messages'): void
     {
         $this->add([$id => $translation], $domain);
     }
@@ -101,18 +94,12 @@ class MessageCatalogue implements MessageCatalogueInterface, MetadataAwareInterf
         }
         return $id;
     }
-    /**
-     * @return void
-     */
-    public function replace(array $messages, string $domain = 'messages')
+    public function replace(array $messages, string $domain = 'messages'): void
     {
         unset($this->messages[$domain], $this->messages[$domain . self::INTL_DOMAIN_SUFFIX]);
         $this->add($messages, $domain);
     }
-    /**
-     * @return void
-     */
-    public function add(array $messages, string $domain = 'messages')
+    public function add(array $messages, string $domain = 'messages'): void
     {
         $altDomain = str_ends_with($domain, self::INTL_DOMAIN_SUFFIX) ? substr($domain, 0, -\strlen(self::INTL_DOMAIN_SUFFIX)) : $domain . self::INTL_DOMAIN_SUFFIX;
         foreach ($messages as $id => $message) {
@@ -123,10 +110,7 @@ class MessageCatalogue implements MessageCatalogueInterface, MetadataAwareInterf
             unset($this->messages[$altDomain]);
         }
     }
-    /**
-     * @return void
-     */
-    public function addCatalogue(MessageCatalogueInterface $catalogue)
+    public function addCatalogue(MessageCatalogueInterface $catalogue): void
     {
         if ($catalogue->getLocale() !== $this->locale) {
             throw new LogicException(\sprintf('Cannot add a catalogue for locale "%s" as the current locale for this catalogue is "%s".', $catalogue->getLocale(), $this->locale));
@@ -150,10 +134,7 @@ class MessageCatalogue implements MessageCatalogueInterface, MetadataAwareInterf
             $this->addCatalogueMetadata($catalogueMetadata);
         }
     }
-    /**
-     * @return void
-     */
-    public function addFallbackCatalogue(MessageCatalogueInterface $catalogue)
+    public function addFallbackCatalogue(MessageCatalogueInterface $catalogue): void
     {
         // detect circular references
         $c = $catalogue;
@@ -185,10 +166,7 @@ class MessageCatalogue implements MessageCatalogueInterface, MetadataAwareInterf
     {
         return array_values($this->resources);
     }
-    /**
-     * @return void
-     */
-    public function addResource(ResourceInterface $resource)
+    public function addResource(ResourceInterface $resource): void
     {
         $this->resources[$resource->__toString()] = $resource;
     }
@@ -215,17 +193,11 @@ class MessageCatalogue implements MessageCatalogueInterface, MetadataAwareInterf
         }
         return null;
     }
-    /**
-     * @return void
-     */
-    public function setMetadata(string $key, mixed $value, string $domain = 'messages')
+    public function setMetadata(string $key, mixed $value, string $domain = 'messages'): void
     {
         $this->metadata[$domain][$key] = $value;
     }
-    /**
-     * @return void
-     */
-    public function deleteMetadata(string $key = '', string $domain = 'messages')
+    public function deleteMetadata(string $key = '', string $domain = 'messages'): void
     {
         if ('' == $domain) {
             $this->metadata = [];
@@ -237,11 +209,11 @@ class MessageCatalogue implements MessageCatalogueInterface, MetadataAwareInterf
     }
     public function getCatalogueMetadata(string $key = '', string $domain = 'messages'): mixed
     {
-        if (!$domain) {
+        if ('' === $domain) {
             return $this->catalogueMetadata;
         }
         if (isset($this->catalogueMetadata[$domain])) {
-            if (!$key) {
+            if ('' === $key) {
                 return $this->catalogueMetadata[$domain];
             }
             if (isset($this->catalogueMetadata[$domain][$key])) {
@@ -250,21 +222,15 @@ class MessageCatalogue implements MessageCatalogueInterface, MetadataAwareInterf
         }
         return null;
     }
-    /**
-     * @return void
-     */
-    public function setCatalogueMetadata(string $key, mixed $value, string $domain = 'messages')
+    public function setCatalogueMetadata(string $key, mixed $value, string $domain = 'messages'): void
     {
         $this->catalogueMetadata[$domain][$key] = $value;
     }
-    /**
-     * @return void
-     */
-    public function deleteCatalogueMetadata(string $key = '', string $domain = 'messages')
+    public function deleteCatalogueMetadata(string $key = '', string $domain = 'messages'): void
     {
-        if (!$domain) {
+        if ('' === $domain) {
             $this->catalogueMetadata = [];
-        } elseif (!$key) {
+        } elseif ('' === $key) {
             unset($this->catalogueMetadata[$domain]);
         } else {
             unset($this->catalogueMetadata[$domain][$key]);

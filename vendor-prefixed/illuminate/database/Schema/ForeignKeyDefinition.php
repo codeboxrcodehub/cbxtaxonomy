@@ -32,6 +32,24 @@ class ForeignKeyDefinition extends Fluent
         return $this->onUpdate('restrict');
     }
     /**
+     * Indicate that updates should set the foreign key value to null.
+     *
+     * @return $this
+     */
+    public function nullOnUpdate()
+    {
+        return $this->onUpdate('set null');
+    }
+    /**
+     * Indicate that updates should have "no action".
+     *
+     * @return $this
+     */
+    public function noActionOnUpdate()
+    {
+        return $this->onUpdate('no action');
+    }
+    /**
      * Indicate that deletes should cascade.
      *
      * @return $this
@@ -57,5 +75,14 @@ class ForeignKeyDefinition extends Fluent
     public function nullOnDelete()
     {
         return $this->onDelete('set null');
+    }
+    /**
+     * Indicate that deletes should have "no action".
+     *
+     * @return $this
+     */
+    public function noActionOnDelete()
+    {
+        return $this->onDelete('no action');
     }
 }

@@ -2,11 +2,12 @@
   "name": "cbx/taxonomy",
   "description": "WordPress Custom Taxonomy Plugin",
   "type": "library",
-  "license": "MIT",
+  "license": "GPL-2.0-or-later",
   "require": {
-    "illuminate/database": "^8.83",
-    "illuminate/pagination": "^8.83",
-    "spatie/laravel-sluggable": "^2.6"
+    "php": "^8.2",
+    "illuminate/database": "^11.0",
+    "illuminate/pagination": "^11.0",
+    "spatie/laravel-sluggable": "^3.8"
   },
   "autoload": {
     "psr-4": {
@@ -16,5 +17,8 @@
       "includes/cbxtaxonomy-tpl-loader.php",
       "includes/cbxtaxonomy-functions.php"
     ]
+  },
+  "config": {
+    "sort-packages": true
   }
 }

@@ -2,7 +2,6 @@
 
 namespace CbxTaxonomyScoped\Illuminate\Database\Connectors;
 
-use CbxTaxonomyScoped\Doctrine\DBAL\Driver\PDOConnection;
 use Exception;
 use CbxTaxonomyScoped\Illuminate\Database\DetectsLostConnections;
 use PDO;
@@ -44,22 +43,16 @@ class Connector
      * @param  array  $options
      * @return \PDO
      */
-    protected function createPdoConnection($dsn, $username, $password, $options)
+    protected function createPdoConnection(
+        $dsn,
+        $username,
+        #[\SensitiveParameter]
+        $password,
+        $options
+    )
     {
-        if (class_exists(PDOConnection::class) && !$this->isPersistentConnection($options)) {
-            return new PDOConnection($dsn, $username, $password, $options);
-        }
-        return new PDO($dsn, $username, $password, $options);
-    }
-    /**
-     * Determine if the connection is persistent.
-     *
-     * @param  array  $options
-     * @return bool
-     */
-    protected function isPersistentConnection($options)
-    {
-        return isset($options[PDO::ATTR_PERSISTENT]) && $options[PDO::ATTR_PERSISTENT];
+        return version_compare(phpversion(), '8.4.0', '<') ? new PDO($dsn, $username, $password, $options) : PDO::connect($dsn, $username, $password, $options);
+        /** @phpstan-ignore staticMethod.notFound (PHP 8.4) */
     }
     /**
      * Handle an exception that occurred during connect execution.
@@ -71,9 +64,16 @@ class Connector
      * @param  array  $options
      * @return \PDO
      *
-     * @throws \Exception
+     * @throws \Throwable
      */
-    protected function tryAgainIfCausedByLostConnection(Throwable $e, $dsn, $username, $password, $options)
+    protected function tryAgainIfCausedByLostConnection(
+        Throwable $e,
+        $dsn,
+        $username,
+        #[\SensitiveParameter]
+        $password,
+        $options
+    )
     {
         if ($this->causedByLostConnection($e)) {
             return $this->createPdoConnection($dsn, $username, $password, $options);

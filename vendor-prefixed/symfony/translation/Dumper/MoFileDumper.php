@@ -37,8 +37,7 @@ class MoFileDumper extends FileDumper
             $sourceOffsets .= $this->writeLong($offset[1]) . $this->writeLong($offset[0] + $sourcesStart);
             $targetOffsets .= $this->writeLong($offset[3]) . $this->writeLong($offset[2] + $sourcesStart + $sourcesSize);
         }
-        $output = implode('', array_map($this->writeLong(...), $header)) . $sourceOffsets . $targetOffsets . $sources . $targets;
-        return $output;
+        return implode('', array_map($this->writeLong(...), $header)) . $sourceOffsets . $targetOffsets . $sources . $targets;
     }
     protected function getExtension(): string
     {

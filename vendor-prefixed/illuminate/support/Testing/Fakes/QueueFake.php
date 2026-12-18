@@ -5,18 +5,79 @@ namespace CbxTaxonomyScoped\Illuminate\Support\Testing\Fakes;
 use BadMethodCallException;
 use Closure;
 use CbxTaxonomyScoped\Illuminate\Contracts\Queue\Queue;
+use CbxTaxonomyScoped\Illuminate\Queue\CallQueuedClosure;
 use CbxTaxonomyScoped\Illuminate\Queue\QueueManager;
+use CbxTaxonomyScoped\Illuminate\Support\Collection;
 use CbxTaxonomyScoped\Illuminate\Support\Traits\ReflectsClosures;
 use PHPUnit\Framework\Assert as PHPUnit;
-class QueueFake extends QueueManager implements Queue
+/**
+ * @phpstan-type RawPushType array{"payload": string, "queue": string|null, "options": array<array-key, mixed>}
+ */
+class QueueFake extends QueueManager implements Fake, Queue
 {
     use ReflectsClosures;
+    /**
+     * The original queue manager.
+     *
+     * @var \Illuminate\Contracts\Queue\Queue
+     */
+    public $queue;
+    /**
+     * The job types that should be intercepted instead of pushed to the queue.
+     *
+     * @var \Illuminate\Support\Collection
+     */
+    protected $jobsToFake;
+    /**
+     * The job types that should be pushed to the queue and not intercepted.
+     *
+     * @var \Illuminate\Support\Collection
+     */
+    protected $jobsToBeQueued;
     /**
      * All of the jobs that have been pushed.
      *
      * @var array
      */
     protected $jobs = [];
+    /**
+     * All of the payloads that have been raw pushed.
+     *
+     * @var list<RawPushType>
+     */
+    protected $rawPushes = [];
+    /**
+     * Indicates if items should be serialized and restored when pushed to the queue.
+     *
+     * @var bool
+     */
+    protected bool $serializeAndRestore = \false;
+    /**
+     * Create a new fake queue instance.
+     *
+     * @param  \Illuminate\Contracts\Foundation\Application  $app
+     * @param  array  $jobsToFake
+     * @param  \Illuminate\Queue\QueueManager|null  $queue
+     * @return void
+     */
+    public function __construct($app, $jobsToFake = [], $queue = null)
+    {
+        parent::__construct($app);
+        $this->jobsToFake = Collection::wrap($jobsToFake);
+        $this->jobsToBeQueued = new Collection();
+        $this->queue = $queue;
+    }
+    /**
+     * Specify the jobs that should be queued instead of faked.
+     *
+     * @param  array|string  $jobsToBeQueued
+     * @return $this
+     */
+    public function except($jobsToBeQueued)
+    {
+        $this->jobsToBeQueued = Collection::wrap($jobsToBeQueued)->merge($this->jobsToBeQueued);
+        return $this;
+    }
     /**
      * Assert if a job was pushed based on a truth-test callback.
      *
@@ -77,7 +138,7 @@ class QueueFake extends QueueManager implements Queue
     public function assertPushedWithChain($job, $expectedChain = [], $callback = null)
     {
         PHPUnit::assertTrue($this->pushed($job, $callback)->isNotEmpty(), "The expected [{$job}] job was not pushed.");
-        PHPUnit::assertTrue(collect($expectedChain)->isNotEmpty(), 'The expected chain can not be empty.');
+        PHPUnit::assertTrue((new Collection($expectedChain))->isNotEmpty(), 'The expected chain can not be empty.');
         $this->isChainOfObjects($expectedChain) ? $this->assertPushedWithChainOfObjects($job, $expectedChain, $callback) : $this->assertPushedWithChainOfClasses($job, $expectedChain, $callback);
     }
     /**
@@ -102,12 +163,8 @@ class QueueFake extends QueueManager implements Queue
      */
     protected function assertPushedWithChainOfObjects($job, $expectedChain, $callback)
     {
-        $chain = collect($expectedChain)->map(function ($job) {
-            return serialize($job);
-        })->all();
-        PHPUnit::assertTrue($this->pushed($job, $callback)->filter(function ($job) use ($chain) {
-            return $job->chained == $chain;
-        })->isNotEmpty(), 'The expected chain was not pushed.');
+        $chain = (new Collection($expectedChain))->map(fn($job) => serialize($job))->all();
+        PHPUnit::assertTrue($this->pushed($job, $callback)->filter(fn($job) => $job->chained == $chain)->isNotEmpty(), 'The expected chain was not pushed.');
     }
     /**
      * Assert if a job was pushed with chained jobs based on a truth-test callback.
@@ -120,13 +177,33 @@ class QueueFake extends QueueManager implements Queue
     protected function assertPushedWithChainOfClasses($job, $expectedChain, $callback)
     {
         $matching = $this->pushed($job, $callback)->map->chained->map(function ($chain) {
-            return collect($chain)->map(function ($job) {
+            return (new Collection($chain))->map(function ($job) {
                 return get_class(unserialize($job));
             });
         })->filter(function ($chain) use ($expectedChain) {
             return $chain->all() === $expectedChain;
         });
         PHPUnit::assertTrue($matching->isNotEmpty(), 'The expected chain was not pushed.');
+    }
+    /**
+     * Assert if a closure was pushed based on a truth-test callback.
+     *
+     * @param  callable|int|null  $callback
+     * @return void
+     */
+    public function assertClosurePushed($callback = null)
+    {
+        $this->assertPushed(CallQueuedClosure::class, $callback);
+    }
+    /**
+     * Assert that a closure was not pushed based on a truth-test callback.
+     *
+     * @param  callable|null  $callback
+     * @return void
+     */
+    public function assertClosureNotPushed($callback = null)
+    {
+        $this->assertNotPushed(CallQueuedClosure::class, $callback);
     }
     /**
      * Determine if the given chain is entirely composed of objects.
@@ -136,9 +213,7 @@ class QueueFake extends QueueManager implements Queue
      */
     protected function isChainOfObjects($chain)
     {
-        return !collect($chain)->contains(function ($job) {
-            return !is_object($job);
-        });
+        return !(new Collection($chain))->contains(fn($job) => !is_object($job));
     }
     /**
      * Determine if a job was pushed based on a truth-test callback.
@@ -155,13 +230,25 @@ class QueueFake extends QueueManager implements Queue
         PHPUnit::assertCount(0, $this->pushed($job, $callback), "The unexpected [{$job}] job was pushed.");
     }
     /**
+     * Assert the total count of jobs that were pushed.
+     *
+     * @param  int  $expectedCount
+     * @return void
+     */
+    public function assertCount($expectedCount)
+    {
+        $actualCount = (new Collection($this->jobs))->flatten(1)->count();
+        PHPUnit::assertSame($expectedCount, $actualCount, "Expected {$expectedCount} jobs to be pushed, but found {$actualCount} instead.");
+    }
+    /**
      * Assert that no jobs were pushed.
      *
      * @return void
      */
     public function assertNothingPushed()
     {
-        PHPUnit::assertEmpty($this->jobs, 'Jobs were pushed unexpectedly.');
+        $pushedJobs = implode("\n- ", array_keys($this->jobs));
+        PHPUnit::assertEmpty($this->jobs, "The following jobs were pushed unexpectedly:\n\n- {$pushedJobs}\n");
     }
     /**
      * Get all of the jobs matching a truth-test callback.
@@ -173,14 +260,21 @@ class QueueFake extends QueueManager implements Queue
     public function pushed($job, $callback = null)
     {
         if (!$this->hasPushed($job)) {
-            return collect();
+            return new Collection();
         }
-        $callback = $callback ?: function () {
-            return \true;
-        };
-        return collect($this->jobs[$job])->filter(function ($data) use ($callback) {
-            return $callback($data['job'], $data['queue']);
-        })->pluck('job');
+        $callback = $callback ?: fn() => \true;
+        return (new Collection($this->jobs[$job]))->filter(fn($data) => $callback($data['job'], $data['queue'], $data['data']))->pluck('job');
+    }
+    /**
+     * Get all of the raw pushes matching a truth-test callback.
+     *
+     * @param  null|\Closure(string, ?string, array): bool  $callback
+     * @return \Illuminate\Support\Collection<int, RawPushType>
+     */
+    public function pushedRaw($callback = null)
+    {
+        $callback ??= static fn() => \true;
+        return (new Collection($this->rawPushes))->filter(fn($data) => $callback($data['payload'], $data['queue'], $data['options']));
     }
     /**
      * Determine if there are any stored jobs for a given class.
@@ -210,9 +304,7 @@ class QueueFake extends QueueManager implements Queue
      */
     public function size($queue = null)
     {
-        return collect($this->jobs)->flatten(1)->filter(function ($job) use ($queue) {
-            return $job['queue'] === $queue;
-        })->count();
+        return (new Collection($this->jobs))->flatten(1)->filter(fn($job) => $job['queue'] === $queue)->count();
     }
     /**
      * Push a new job onto the queue.
@@ -224,7 +316,43 @@ class QueueFake extends QueueManager implements Queue
      */
     public function push($job, $data = '', $queue = null)
     {
-        $this->jobs[is_object($job) ? get_class($job) : $job][] = ['job' => $job, 'queue' => $queue];
+        if ($this->shouldFakeJob($job)) {
+            if ($job instanceof Closure) {
+                $job = CallQueuedClosure::create($job);
+            }
+            $this->jobs[is_object($job) ? get_class($job) : $job][] = ['job' => $this->serializeAndRestore ? $this->serializeAndRestoreJob($job) : $job, 'queue' => $queue, 'data' => $data];
+        } else {
+            is_object($job) && isset($job->connection) ? $this->queue->connection($job->connection)->push($job, $data, $queue) : $this->queue->push($job, $data, $queue);
+        }
+    }
+    /**
+     * Determine if a job should be faked or actually dispatched.
+     *
+     * @param  object  $job
+     * @return bool
+     */
+    public function shouldFakeJob($job)
+    {
+        if ($this->shouldDispatchJob($job)) {
+            return \false;
+        }
+        if ($this->jobsToFake->isEmpty()) {
+            return \true;
+        }
+        return $this->jobsToFake->contains(fn($jobToFake) => $job instanceof ((string) $jobToFake) || $job === (string) $jobToFake);
+    }
+    /**
+     * Determine if a job should be pushed to the queue instead of faked.
+     *
+     * @param  object  $job
+     * @return bool
+     */
+    protected function shouldDispatchJob($job)
+    {
+        if ($this->jobsToBeQueued->isEmpty()) {
+            return \false;
+        }
+        return $this->jobsToBeQueued->contains(fn($jobToQueue) => $job instanceof ((string) $jobToQueue));
     }
     /**
      * Push a raw payload onto the queue.
@@ -236,10 +364,10 @@ class QueueFake extends QueueManager implements Queue
      */
     public function pushRaw($payload, $queue = null, array $options = [])
     {
-        //
+        $this->rawPushes[] = ['payload' => $payload, 'queue' => $queue, 'options' => $options];
     }
     /**
-     * Push a new job onto the queue after a delay.
+     * Push a new job onto the queue after (n) seconds.
      *
      * @param  \DateTimeInterface|\DateInterval|int  $delay
      * @param  string|object  $job
@@ -264,7 +392,7 @@ class QueueFake extends QueueManager implements Queue
         return $this->push($job, $data, $queue);
     }
     /**
-     * Push a new job onto the queue after a delay.
+     * Push a new job onto a specific queue after (n) seconds.
      *
      * @param  string  $queue
      * @param  \DateTimeInterface|\DateInterval|int  $delay
@@ -308,6 +436,36 @@ class QueueFake extends QueueManager implements Queue
     public function pushedJobs()
     {
         return $this->jobs;
+    }
+    /**
+     * Get the payloads that were pushed raw.
+     *
+     * @return list<RawPushType>
+     */
+    public function rawPushes()
+    {
+        return $this->rawPushes;
+    }
+    /**
+     * Specify if jobs should be serialized and restored when being "pushed" to the queue.
+     *
+     * @param  bool  $serializeAndRestore
+     * @return $this
+     */
+    public function serializeAndRestore(bool $serializeAndRestore = \true)
+    {
+        $this->serializeAndRestore = $serializeAndRestore;
+        return $this;
+    }
+    /**
+     * Serialize and unserialize the job to simulate the queueing process.
+     *
+     * @param  mixed  $job
+     * @return mixed
+     */
+    protected function serializeAndRestoreJob($job)
+    {
+        return unserialize(serialize($job));
     }
     /**
      * Get the connection name for the queue.

@@ -79,7 +79,7 @@ class UrlWindow
         return $this->getFullSlider($onEachSide);
     }
     /**
-     * Get the slider of URLs when too close to beginning of window.
+     * Get the slider of URLs when too close to the beginning of the window.
      *
      * @param  int  $window
      * @param  int  $onEachSide
@@ -90,7 +90,7 @@ class UrlWindow
         return ['first' => $this->paginator->getUrlRange(1, $window + $onEachSide), 'slider' => null, 'last' => $this->getFinish()];
     }
     /**
-     * Get the slider of URLs when too close to ending of window.
+     * Get the slider of URLs when too close to the ending of the window.
      *
      * @param  int  $window
      * @param  int  $onEachSide

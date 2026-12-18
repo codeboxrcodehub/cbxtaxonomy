@@ -2,16 +2,16 @@
 
 namespace CbxTaxonomyScoped\Illuminate\Database;
 
+use CbxTaxonomyScoped\Carbon\CarbonInterval;
 use Closure;
 use DateTimeInterface;
-use CbxTaxonomyScoped\Doctrine\DBAL\Connection as DoctrineConnection;
-use CbxTaxonomyScoped\Doctrine\DBAL\Types\Type;
 use Exception;
 use CbxTaxonomyScoped\Illuminate\Contracts\Events\Dispatcher;
 use CbxTaxonomyScoped\Illuminate\Database\Events\QueryExecuted;
 use CbxTaxonomyScoped\Illuminate\Database\Events\StatementPrepared;
 use CbxTaxonomyScoped\Illuminate\Database\Events\TransactionBeginning;
 use CbxTaxonomyScoped\Illuminate\Database\Events\TransactionCommitted;
+use CbxTaxonomyScoped\Illuminate\Database\Events\TransactionCommitting;
 use CbxTaxonomyScoped\Illuminate\Database\Events\TransactionRolledBack;
 use CbxTaxonomyScoped\Illuminate\Database\Query\Builder as QueryBuilder;
 use CbxTaxonomyScoped\Illuminate\Database\Query\Expression;
@@ -19,13 +19,14 @@ use CbxTaxonomyScoped\Illuminate\Database\Query\Grammars\Grammar as QueryGrammar
 use CbxTaxonomyScoped\Illuminate\Database\Query\Processors\Processor;
 use CbxTaxonomyScoped\Illuminate\Database\Schema\Builder as SchemaBuilder;
 use CbxTaxonomyScoped\Illuminate\Support\Arr;
-use LogicException;
+use CbxTaxonomyScoped\Illuminate\Support\InteractsWithTime;
+use CbxTaxonomyScoped\Illuminate\Support\Traits\Macroable;
 use PDO;
 use PDOStatement;
 use RuntimeException;
 class Connection implements ConnectionInterface
 {
-    use DetectsConcurrencyErrors, DetectsLostConnections, Concerns\ManagesTransactions;
+    use DetectsConcurrencyErrors, DetectsLostConnections, Concerns\ManagesTransactions, InteractsWithTime, Macroable;
     /**
      * The active PDO connection.
      *
@@ -89,7 +90,7 @@ class Connection implements ConnectionInterface
     /**
      * The event dispatcher instance.
      *
-     * @var \Illuminate\Contracts\Events\Dispatcher
+     * @var \Illuminate\Contracts\Events\Dispatcher|null
      */
     protected $events;
     /**
@@ -107,7 +108,7 @@ class Connection implements ConnectionInterface
     /**
      * The transaction manager instance.
      *
-     * @var \Illuminate\Database\DatabaseTransactionsManager
+     * @var \Illuminate\Database\DatabaseTransactionsManager|null
      */
     protected $transactionsManager;
     /**
@@ -135,33 +136,39 @@ class Connection implements ConnectionInterface
      */
     protected $loggingQueries = \false;
     /**
+     * The duration of all executed queries in milliseconds.
+     *
+     * @var float
+     */
+    protected $totalQueryDuration = 0.0;
+    /**
+     * All of the registered query duration handlers.
+     *
+     * @var array
+     */
+    protected $queryDurationHandlers = [];
+    /**
      * Indicates if the connection is in a "dry run".
      *
      * @var bool
      */
     protected $pretending = \false;
     /**
+     * All of the callbacks that should be invoked before a transaction is started.
+     *
+     * @var \Closure[]
+     */
+    protected $beforeStartingTransaction = [];
+    /**
      * All of the callbacks that should be invoked before a query is executed.
      *
-     * @var array
+     * @var \Closure[]
      */
     protected $beforeExecutingCallbacks = [];
     /**
-     * The instance of Doctrine connection.
-     *
-     * @var \Doctrine\DBAL\Connection
-     */
-    protected $doctrineConnection;
-    /**
-     * Type mappings that should be registered with new Doctrine connections.
-     *
-     * @var array
-     */
-    protected $doctrineTypeMappings = [];
-    /**
      * The connection resolvers.
      *
-     * @var array
+     * @var \Closure[]
      */
     protected static $resolvers = [];
     /**
@@ -204,7 +211,8 @@ class Connection implements ConnectionInterface
      */
     protected function getDefaultQueryGrammar()
     {
-        return new QueryGrammar();
+        ($grammar = new QueryGrammar())->setConnection($this);
+        return $grammar;
     }
     /**
      * Set the schema grammar to the default implementation.
@@ -218,7 +226,7 @@ class Connection implements ConnectionInterface
     /**
      * Get the default schema grammar instance.
      *
-     * @return \Illuminate\Database\Schema\Grammars\Grammar
+     * @return \Illuminate\Database\Schema\Grammars\Grammar|null
      */
     protected function getDefaultSchemaGrammar()
     {
@@ -257,7 +265,7 @@ class Connection implements ConnectionInterface
     /**
      * Begin a fluent query against a database table.
      *
-     * @param  \Closure|\Illuminate\Database\Query\Builder|string  $table
+     * @param  \Closure|\Illuminate\Database\Query\Builder|\Illuminate\Contracts\Database\Query\Expression|string  $table
      * @param  string|null  $as
      * @return \Illuminate\Database\Query\Builder
      */
@@ -286,6 +294,28 @@ class Connection implements ConnectionInterface
     {
         $records = $this->select($query, $bindings, $useReadPdo);
         return array_shift($records);
+    }
+    /**
+     * Run a select statement and return the first column of the first row.
+     *
+     * @param  string  $query
+     * @param  array  $bindings
+     * @param  bool  $useReadPdo
+     * @return mixed
+     *
+     * @throws \Illuminate\Database\MultipleColumnsSelectedException
+     */
+    public function scalar($query, $bindings = [], $useReadPdo = \true)
+    {
+        $record = $this->selectOne($query, $bindings, $useReadPdo);
+        if (is_null($record)) {
+            return null;
+        }
+        $record = (array) $record;
+        if (count($record) > 1) {
+            throw new MultipleColumnsSelectedException();
+        }
+        return reset($record);
     }
     /**
      * Run a select statement against the database.
@@ -322,12 +352,36 @@ class Connection implements ConnectionInterface
         });
     }
     /**
+     * Run a select statement against the database and returns all of the result sets.
+     *
+     * @param  string  $query
+     * @param  array  $bindings
+     * @param  bool  $useReadPdo
+     * @return array
+     */
+    public function selectResultSets($query, $bindings = [], $useReadPdo = \true)
+    {
+        return $this->run($query, $bindings, function ($query, $bindings) use ($useReadPdo) {
+            if ($this->pretending()) {
+                return [];
+            }
+            $statement = $this->prepared($this->getPdoForSelect($useReadPdo)->prepare($query));
+            $this->bindValues($statement, $this->prepareBindings($bindings));
+            $statement->execute();
+            $sets = [];
+            do {
+                $sets[] = $statement->fetchAll();
+            } while ($statement->nextRowset());
+            return $sets;
+        });
+    }
+    /**
      * Run a select statement against the database and returns a generator.
      *
      * @param  string  $query
      * @param  array  $bindings
      * @param  bool  $useReadPdo
-     * @return \Generator
+     * @return \Generator<int, \stdClass>
      */
     public function cursor($query, $bindings = [], $useReadPdo = \true)
     {
@@ -464,6 +518,16 @@ class Connection implements ConnectionInterface
         });
     }
     /**
+     * Get the number of open connections for the database.
+     *
+     * @return int|null
+     */
+    public function threadCount()
+    {
+        $query = $this->getQueryGrammar()->compileThreadCount();
+        return $query ? $this->scalar($query) : null;
+    }
+    /**
      * Execute the given callback in "dry run" mode.
      *
      * @param  \Closure  $callback
@@ -480,6 +544,24 @@ class Connection implements ConnectionInterface
             $this->pretending = \false;
             return $this->queryLog;
         });
+    }
+    /**
+     * Execute the given callback without "pretending".
+     *
+     * @param  \Closure  $callback
+     * @return mixed
+     */
+    public function withoutPretending(Closure $callback)
+    {
+        if (!$this->pretending) {
+            return $callback();
+        }
+        $this->pretending = \false;
+        try {
+            return $callback();
+        } finally {
+            $this->pretending = \true;
+        }
     }
     /**
      * Execute the given callback in "dry run" mode.
@@ -512,7 +594,11 @@ class Connection implements ConnectionInterface
     public function bindValues($statement, $bindings)
     {
         foreach ($bindings as $key => $value) {
-            $statement->bindValue(is_string($key) ? $key : $key + 1, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
+            $statement->bindValue(is_string($key) ? $key : $key + 1, $value, match (\true) {
+                is_int($value) => PDO::PARAM_INT,
+                is_resource($value) => PDO::PARAM_LOB,
+                default => PDO::PARAM_STR,
+            });
         }
     }
     /**
@@ -585,8 +671,21 @@ class Connection implements ConnectionInterface
         try {
             return $callback($query, $bindings);
         } catch (Exception $e) {
-            throw new QueryException($query, $this->prepareBindings($bindings), $e);
+            if ($this->isUniqueConstraintError($e)) {
+                throw new UniqueConstraintViolationException($this->getName(), $query, $this->prepareBindings($bindings), $e);
+            }
+            throw new QueryException($this->getName(), $query, $this->prepareBindings($bindings), $e);
         }
+    }
+    /**
+     * Determine if the given database exception was caused by a unique constraint violation.
+     *
+     * @param  \Exception  $exception
+     * @return bool
+     */
+    protected function isUniqueConstraintError(Exception $exception)
+    {
+        return \false;
     }
     /**
      * Log a query in the connection's query log.
@@ -598,7 +697,9 @@ class Connection implements ConnectionInterface
      */
     public function logQuery($query, $bindings, $time = null)
     {
+        $this->totalQueryDuration += $time ?? 0.0;
         $this->event(new QueryExecuted($query, $bindings, $time, $this));
+        $query = $this->pretending === \true ? $this->queryGrammar?->substituteBindingsIntoRawSql($query, $bindings) ?? $query : $query;
         if ($this->loggingQueries) {
             $this->queryLog[] = compact('query', 'bindings', 'time');
         }
@@ -606,12 +707,61 @@ class Connection implements ConnectionInterface
     /**
      * Get the elapsed time since a given starting point.
      *
-     * @param  int  $start
+     * @param  float  $start
      * @return float
      */
     protected function getElapsedTime($start)
     {
         return round((microtime(\true) - $start) * 1000, 2);
+    }
+    /**
+     * Register a callback to be invoked when the connection queries for longer than a given amount of time.
+     *
+     * @param  \DateTimeInterface|\Carbon\CarbonInterval|float|int  $threshold
+     * @param  callable  $handler
+     * @return void
+     */
+    public function whenQueryingForLongerThan($threshold, $handler)
+    {
+        $threshold = $threshold instanceof DateTimeInterface ? $this->secondsUntil($threshold) * 1000 : $threshold;
+        $threshold = $threshold instanceof CarbonInterval ? $threshold->totalMilliseconds : $threshold;
+        $this->queryDurationHandlers[] = ['has_run' => \false, 'handler' => $handler];
+        $key = count($this->queryDurationHandlers) - 1;
+        $this->listen(function ($event) use ($threshold, $handler, $key) {
+            if (!$this->queryDurationHandlers[$key]['has_run'] && $this->totalQueryDuration() > $threshold) {
+                $handler($this, $event);
+                $this->queryDurationHandlers[$key]['has_run'] = \true;
+            }
+        });
+    }
+    /**
+     * Allow all the query duration handlers to run again, even if they have already run.
+     *
+     * @return void
+     */
+    public function allowQueryDurationHandlersToRunAgain()
+    {
+        foreach ($this->queryDurationHandlers as $key => $queryDurationHandler) {
+            $this->queryDurationHandlers[$key]['has_run'] = \false;
+        }
+    }
+    /**
+     * Get the duration of all run queries in milliseconds.
+     *
+     * @return float
+     */
+    public function totalQueryDuration()
+    {
+        return $this->totalQueryDuration;
+    }
+    /**
+     * Reset the duration of all run queries.
+     *
+     * @return void
+     */
+    public function resetTotalQueryDuration()
+    {
+        $this->totalQueryDuration = 0.0;
     }
     /**
      * Handle a query exception.
@@ -653,24 +803,23 @@ class Connection implements ConnectionInterface
     /**
      * Reconnect to the database.
      *
-     * @return void
+     * @return mixed|false
      *
-     * @throws \LogicException
+     * @throws \Illuminate\Database\LostConnectionException
      */
     public function reconnect()
     {
         if (is_callable($this->reconnector)) {
-            $this->doctrineConnection = null;
             return call_user_func($this->reconnector, $this);
         }
-        throw new LogicException('Lost connection and no reconnector available.');
+        throw new LostConnectionException('Lost connection and no reconnector available.');
     }
     /**
      * Reconnect to the database if a PDO connection is missing.
      *
      * @return void
      */
-    protected function reconnectIfMissingConnection()
+    public function reconnectIfMissingConnection()
     {
         if (is_null($this->pdo)) {
             $this->reconnect();
@@ -684,7 +833,17 @@ class Connection implements ConnectionInterface
     public function disconnect()
     {
         $this->setPdo(null)->setReadPdo(null);
-        $this->doctrineConnection = null;
+    }
+    /**
+     * Register a hook to be run just before a database transaction is started.
+     *
+     * @param  \Closure  $callback
+     * @return $this
+     */
+    public function beforeStartingTransaction(Closure $callback)
+    {
+        $this->beforeStartingTransaction[] = $callback;
+        return $this;
     }
     /**
      * Register a hook to be run just before a database query is executed.
@@ -705,9 +864,7 @@ class Connection implements ConnectionInterface
      */
     public function listen(Closure $callback)
     {
-        if (isset($this->events)) {
-            $this->events->listen(Events\QueryExecuted::class, $callback);
-        }
+        $this->events?->listen(Events\QueryExecuted::class, $callback);
     }
     /**
      * Fire an event for this connection.
@@ -717,17 +874,13 @@ class Connection implements ConnectionInterface
      */
     protected function fireConnectionEvent($event)
     {
-        if (!isset($this->events)) {
-            return;
-        }
-        switch ($event) {
-            case 'beganTransaction':
-                return $this->events->dispatch(new TransactionBeginning($this));
-            case 'committed':
-                return $this->events->dispatch(new TransactionCommitted($this));
-            case 'rollingBack':
-                return $this->events->dispatch(new TransactionRolledBack($this));
-        }
+        return $this->events?->dispatch(match ($event) {
+            'beganTransaction' => new TransactionBeginning($this),
+            'committed' => new TransactionCommitted($this),
+            'committing' => new TransactionCommitting($this),
+            'rollingBack' => new TransactionRolledBack($this),
+            default => null,
+        });
     }
     /**
      * Fire the given event if possible.
@@ -737,19 +890,76 @@ class Connection implements ConnectionInterface
      */
     protected function event($event)
     {
-        if (isset($this->events)) {
-            $this->events->dispatch($event);
-        }
+        $this->events?->dispatch($event);
     }
     /**
      * Get a new raw query expression.
      *
      * @param  mixed  $value
-     * @return \Illuminate\Database\Query\Expression
+     * @return \Illuminate\Contracts\Database\Query\Expression
      */
     public function raw($value)
     {
         return new Expression($value);
+    }
+    /**
+     * Escape a value for safe SQL embedding.
+     *
+     * @param  string|float|int|bool|null  $value
+     * @param  bool  $binary
+     * @return string
+     */
+    public function escape($value, $binary = \false)
+    {
+        if ($value === null) {
+            return 'null';
+        } elseif ($binary) {
+            return $this->escapeBinary($value);
+        } elseif (is_int($value) || is_float($value)) {
+            return (string) $value;
+        } elseif (is_bool($value)) {
+            return $this->escapeBool($value);
+        } elseif (is_array($value)) {
+            throw new RuntimeException('The database connection does not support escaping arrays.');
+        } else {
+            if (str_contains($value, "\x00")) {
+                throw new RuntimeException('Strings with null bytes cannot be escaped. Use the binary escape option.');
+            }
+            if (preg_match('//u', $value) === \false) {
+                throw new RuntimeException('Strings with invalid UTF-8 byte sequences cannot be escaped.');
+            }
+            return $this->escapeString($value);
+        }
+    }
+    /**
+     * Escape a string value for safe SQL embedding.
+     *
+     * @param  string  $value
+     * @return string
+     */
+    protected function escapeString($value)
+    {
+        return $this->getReadPdo()->quote($value);
+    }
+    /**
+     * Escape a boolean value for safe SQL embedding.
+     *
+     * @param  bool  $value
+     * @return string
+     */
+    protected function escapeBool($value)
+    {
+        return $value ? '1' : '0';
+    }
+    /**
+     * Escape a binary value for safe SQL embedding.
+     *
+     * @param  string  $value
+     * @return string
+     */
+    protected function escapeBinary($value)
+    {
+        throw new RuntimeException('The database connection does not support escaping binary values.');
     }
     /**
      * Determine if the database connection has modified any database records.
@@ -802,75 +1012,6 @@ class Connection implements ConnectionInterface
     {
         $this->readOnWriteConnection = $value;
         return $this;
-    }
-    /**
-     * Is Doctrine available?
-     *
-     * @return bool
-     */
-    public function isDoctrineAvailable()
-    {
-        return class_exists('CbxTaxonomyScoped\Doctrine\DBAL\Connection');
-    }
-    /**
-     * Get a Doctrine Schema Column instance.
-     *
-     * @param  string  $table
-     * @param  string  $column
-     * @return \Doctrine\DBAL\Schema\Column
-     */
-    public function getDoctrineColumn($table, $column)
-    {
-        $schema = $this->getDoctrineSchemaManager();
-        return $schema->listTableDetails($table)->getColumn($column);
-    }
-    /**
-     * Get the Doctrine DBAL schema manager for the connection.
-     *
-     * @return \Doctrine\DBAL\Schema\AbstractSchemaManager
-     */
-    public function getDoctrineSchemaManager()
-    {
-        $connection = $this->getDoctrineConnection();
-        // Doctrine v2 expects one parameter while v3 expects two. 2nd will be ignored on v2...
-        return $this->getDoctrineDriver()->getSchemaManager($connection, $connection->getDatabasePlatform());
-    }
-    /**
-     * Get the Doctrine DBAL database connection instance.
-     *
-     * @return \Doctrine\DBAL\Connection
-     */
-    public function getDoctrineConnection()
-    {
-        if (is_null($this->doctrineConnection)) {
-            $driver = $this->getDoctrineDriver();
-            $this->doctrineConnection = new DoctrineConnection(array_filter(['pdo' => $this->getPdo(), 'dbname' => $this->getDatabaseName(), 'driver' => method_exists($driver, 'getName') ? $driver->getName() : null, 'serverVersion' => $this->getConfig('server_version')]), $driver);
-            foreach ($this->doctrineTypeMappings as $name => $type) {
-                $this->doctrineConnection->getDatabasePlatform()->registerDoctrineTypeMapping($type, $name);
-            }
-        }
-        return $this->doctrineConnection;
-    }
-    /**
-     * Register a custom Doctrine mapping type.
-     *
-     * @param  string  $class
-     * @param  string  $name
-     * @param  string  $type
-     * @return void
-     *
-     * @throws \Doctrine\DBAL\DBALException
-     * @throws \RuntimeException
-     */
-    public function registerDoctrineType(string $class, string $name, string $type): void
-    {
-        if (!$this->isDoctrineAvailable()) {
-            throw new RuntimeException('Registering a custom Doctrine type requires Doctrine DBAL (doctrine/dbal).');
-        }
-        if (!Type::hasType($name)) {
-            Type::addType($name, $class);
-        }
-        $this->doctrineTypeMappings[$name] = $type;
     }
     /**
      * Get the current PDO connection.
@@ -990,6 +1131,15 @@ class Connection implements ConnectionInterface
     public function getDriverName()
     {
         return $this->getConfig('driver');
+    }
+    /**
+     * Get a human-readable name for the given connection driver.
+     *
+     * @return string
+     */
+    public function getDriverTitle()
+    {
+        return $this->getDriverName();
     }
     /**
      * Get the query grammar used by the connection.
@@ -1119,6 +1269,15 @@ class Connection implements ConnectionInterface
         return $this->queryLog;
     }
     /**
+     * Get the connection query log with embedded bindings.
+     *
+     * @return array
+     */
+    public function getRawQueryLog()
+    {
+        return array_map(fn(array $log) => ['raw_query' => $this->queryGrammar->substituteBindingsIntoRawSql($log['query'], $this->prepareBindings($log['bindings'])), 'time' => $log['time']], $this->getQueryLog());
+    }
+    /**
      * Clear the query log.
      *
      * @return void
@@ -1209,13 +1368,37 @@ class Connection implements ConnectionInterface
     /**
      * Set the table prefix and return the grammar.
      *
-     * @param  \Illuminate\Database\Grammar  $grammar
-     * @return \Illuminate\Database\Grammar
+     * @template TGrammar of \Illuminate\Database\Grammar
+     *
+     * @param  TGrammar  $grammar
+     * @return TGrammar
      */
     public function withTablePrefix(Grammar $grammar)
     {
         $grammar->setTablePrefix($this->tablePrefix);
         return $grammar;
+    }
+    /**
+     * Execute the given callback without table prefix.
+     *
+     * @param  \Closure  $callback
+     * @return void
+     */
+    public function withoutTablePrefix(Closure $callback): void
+    {
+        $tablePrefix = $this->getTablePrefix();
+        $this->setTablePrefix('');
+        $callback($this);
+        $this->setTablePrefix($tablePrefix);
+    }
+    /**
+     * Get the server version for the connection.
+     *
+     * @return string
+     */
+    public function getServerVersion(): string
+    {
+        return $this->getPdo()->getAttribute(PDO::ATTR_SERVER_VERSION);
     }
     /**
      * Register a connection resolver.
@@ -1232,7 +1415,7 @@ class Connection implements ConnectionInterface
      * Get the connection resolver for the given driver.
      *
      * @param  string  $driver
-     * @return mixed
+     * @return \Closure|null
      */
     public static function getResolver($driver)
     {

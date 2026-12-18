@@ -12,6 +12,7 @@ namespace CbxTaxonomyScoped\Symfony\Component\Translation\Extractor\Visitor;
 
 use CbxTaxonomyScoped\PhpParser\Node;
 use CbxTaxonomyScoped\PhpParser\NodeVisitor;
+use CbxTaxonomyScoped\Symfony\Component\Translation\TranslatableMessage;
 /**
  * @author Mathieu Santostefano <msantostefano@protonmail.com>
  */
@@ -33,7 +34,9 @@ final class TranslatableMessageVisitor extends AbstractVisitor implements NodeVi
         if (!($className = $node->class) instanceof Node\Name) {
             return null;
         }
-        if (!\in_array('TranslatableMessage', $className->getParts(), \true)) {
+        // the name resolver gives a fully qualified name; templates without a "use"
+        // statement resolve to the global namespace, which is accepted as well
+        if (!\in_array($className->toString(), [TranslatableMessage::class, 'TranslatableMessage'], \true)) {
             return null;
         }
         $firstNamedArgumentIndex = $this->nodeFirstNamedArgumentIndex($node);

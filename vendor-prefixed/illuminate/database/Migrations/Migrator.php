@@ -2,7 +2,11 @@
 
 namespace CbxTaxonomyScoped\Illuminate\Database\Migrations;
 
-use CbxTaxonomyScoped\Doctrine\DBAL\Schema\SchemaException;
+use Closure;
+use CbxTaxonomyScoped\Illuminate\Console\View\Components\BulletList;
+use CbxTaxonomyScoped\Illuminate\Console\View\Components\Info;
+use CbxTaxonomyScoped\Illuminate\Console\View\Components\Task;
+use CbxTaxonomyScoped\Illuminate\Console\View\Components\TwoColumnDetail;
 use CbxTaxonomyScoped\Illuminate\Contracts\Events\Dispatcher;
 use CbxTaxonomyScoped\Illuminate\Database\ConnectionResolverInterface as Resolver;
 use CbxTaxonomyScoped\Illuminate\Database\Events\MigrationEnded;
@@ -43,6 +47,12 @@ class Migrator
      */
     protected $resolver;
     /**
+     * The custom connection resolver callback.
+     *
+     * @var \Closure|null
+     */
+    protected static $connectionResolverCallback;
+    /**
      * The name of the default connection.
      *
      * @var string
@@ -51,15 +61,27 @@ class Migrator
     /**
      * The paths to all of the migration files.
      *
-     * @var array
+     * @var string[]
      */
     protected $paths = [];
+    /**
+     * The paths that have already been required.
+     *
+     * @var array<string, \Illuminate\Database\Migrations\Migration|null>
+     */
+    protected static $requiredPathCache = [];
     /**
      * The output interface implementation.
      *
      * @var \Symfony\Component\Console\Output\OutputInterface
      */
     protected $output;
+    /**
+     * The pending migrations to skip.
+     *
+     * @var list<string>
+     */
+    protected static $withoutMigrations = [];
     /**
      * Create a new migrator instance.
      *
@@ -69,7 +91,7 @@ class Migrator
      * @param  \Illuminate\Contracts\Events\Dispatcher|null  $dispatcher
      * @return void
      */
-    public function __construct(MigrationRepositoryInterface $repository, Resolver $resolver, Filesystem $files, Dispatcher $dispatcher = null)
+    public function __construct(MigrationRepositoryInterface $repository, Resolver $resolver, Filesystem $files, ?Dispatcher $dispatcher = null)
     {
         $this->files = $files;
         $this->events = $dispatcher;
@@ -79,9 +101,9 @@ class Migrator
     /**
      * Run the pending migrations at a given path.
      *
-     * @param  array|string  $paths
-     * @param  array  $options
-     * @return array
+     * @param  string[]|string  $paths
+     * @param  array<string, mixed>  $options
+     * @return string[]
      */
     public function run($paths = [], array $options = [])
     {
@@ -99,21 +121,29 @@ class Migrator
     /**
      * Get the migration files that have not yet run.
      *
-     * @param  array  $files
-     * @param  array  $ran
-     * @return array
+     * @param  string[]  $files
+     * @param  string[]  $ran
+     * @return string[]
      */
     protected function pendingMigrations($files, $ran)
     {
-        return Collection::make($files)->reject(function ($file) use ($ran) {
-            return in_array($this->getMigrationName($file), $ran);
-        })->values()->all();
+        $migrationsToSkip = $this->migrationsToSkip();
+        return (new Collection($files))->reject(fn($file) => in_array($migrationName = $this->getMigrationName($file), $ran) || in_array($migrationName, $migrationsToSkip))->values()->all();
+    }
+    /**
+     * Get list of pending migrations to skip.
+     *
+     * @return list<string>
+     */
+    protected function migrationsToSkip()
+    {
+        return (new Collection(self::$withoutMigrations))->map($this->getMigrationName(...))->all();
     }
     /**
      * Run an array of migrations.
      *
-     * @param  array  $migrations
-     * @param  array  $options
+     * @param  string[]  $migrations
+     * @param  array<string, mixed>  $options
      * @return void
      */
     public function runPending(array $migrations, array $options = [])
@@ -123,7 +153,7 @@ class Migrator
         // that all of the migrations have been run against this database system.
         if (count($migrations) === 0) {
             $this->fireMigrationEvent(new NoPendingMigrations('up'));
-            $this->note('<info>Nothing to migrate.</info>');
+            $this->write(Info::class, 'Nothing to migrate');
             return;
         }
         // Next, we will get the next batch number for the migrations so we can insert
@@ -132,7 +162,8 @@ class Migrator
         $batch = $this->repository->getNextBatchNumber();
         $pretend = $options['pretend'] ?? \false;
         $step = $options['step'] ?? \false;
-        $this->fireMigrationEvent(new MigrationsStarted('up'));
+        $this->fireMigrationEvent(new MigrationsStarted('up', $options));
+        $this->write(Info::class, 'Running migrations.');
         // Once we have the array of migrations, we will spin through them and run the
         // migrations "up" so the changes are made to the databases. We'll then log
         // that the migration was run so we don't repeat it next time we execute.
@@ -142,7 +173,8 @@ class Migrator
                 $batch++;
             }
         }
-        $this->fireMigrationEvent(new MigrationsEnded('up'));
+        $this->fireMigrationEvent(new MigrationsEnded('up', $options));
+        $this->output?->writeln('');
     }
     /**
      * Run "up" a migration instance.
@@ -162,22 +194,18 @@ class Migrator
         if ($pretend) {
             return $this->pretendToRun($migration, 'up');
         }
-        $this->note("<comment>Migrating:</comment> {$name}");
-        $startTime = microtime(\true);
-        $this->runMigration($migration, 'up');
-        $runTime = number_format((microtime(\true) - $startTime) * 1000, 2);
+        $this->write(Task::class, $name, fn() => $this->runMigration($migration, 'up'));
         // Once we have run a migrations class, we will log that it was run in this
         // repository so that we don't try to run it next time we do a migration
         // in the application. A migration repository keeps the migrate order.
         $this->repository->log($name, $batch);
-        $this->note("<info>Migrated:</info>  {$name} ({$runTime}ms)");
     }
     /**
      * Rollback the last migration operation.
      *
-     * @param  array|string  $paths
-     * @param  array  $options
-     * @return array
+     * @param  string[]|string  $paths
+     * @param  array<string, mixed>  $options
+     * @return string[]
      */
     public function rollback($paths = [], array $options = [])
     {
@@ -187,15 +215,17 @@ class Migrator
         $migrations = $this->getMigrationsForRollback($options);
         if (count($migrations) === 0) {
             $this->fireMigrationEvent(new NoPendingMigrations('down'));
-            $this->note('<info>Nothing to rollback.</info>');
+            $this->write(Info::class, 'Nothing to rollback.');
             return [];
         }
-        return $this->rollbackMigrations($migrations, $paths, $options);
+        return tap($this->rollbackMigrations($migrations, $paths, $options), function () {
+            $this->output?->writeln('');
+        });
     }
     /**
      * Get the migrations for a rollback operation.
      *
-     * @param  array  $options
+     * @param  array<string, mixed>  $options
      * @return array
      */
     protected function getMigrationsForRollback(array $options)
@@ -203,40 +233,44 @@ class Migrator
         if (($steps = $options['step'] ?? 0) > 0) {
             return $this->repository->getMigrations($steps);
         }
+        if (($batch = $options['batch'] ?? 0) > 0) {
+            return $this->repository->getMigrationsByBatch($batch);
+        }
         return $this->repository->getLast();
     }
     /**
      * Rollback the given migrations.
      *
      * @param  array  $migrations
-     * @param  array|string  $paths
-     * @param  array  $options
-     * @return array
+     * @param  string[]|string  $paths
+     * @param  array<string, mixed>  $options
+     * @return string[]
      */
     protected function rollbackMigrations(array $migrations, $paths, array $options)
     {
         $rolledBack = [];
         $this->requireFiles($files = $this->getMigrationFiles($paths));
-        $this->fireMigrationEvent(new MigrationsStarted('down'));
+        $this->fireMigrationEvent(new MigrationsStarted('down', $options));
+        $this->write(Info::class, 'Rolling back migrations.');
         // Next we will run through all of the migrations and call the "down" method
         // which will reverse each migration in order. This getLast method on the
         // repository already returns these migration's names in reverse order.
         foreach ($migrations as $migration) {
             $migration = (object) $migration;
             if (!$file = Arr::get($files, $migration->migration)) {
-                $this->note("<fg=red>Migration not found:</> {$migration->migration}");
+                $this->write(TwoColumnDetail::class, $migration->migration, '<fg=yellow;options=bold>Migration not found</>');
                 continue;
             }
             $rolledBack[] = $file;
             $this->runDown($file, $migration, $options['pretend'] ?? \false);
         }
-        $this->fireMigrationEvent(new MigrationsEnded('down'));
+        $this->fireMigrationEvent(new MigrationsEnded('down', $options));
         return $rolledBack;
     }
     /**
      * Rolls all of the currently applied migrations back.
      *
-     * @param  array|string  $paths
+     * @param  string[]|string  $paths
      * @param  bool  $pretend
      * @return array
      */
@@ -247,16 +281,18 @@ class Migrator
         // the database back into its "empty" state ready for the migrations.
         $migrations = array_reverse($this->repository->getRan());
         if (count($migrations) === 0) {
-            $this->note('<info>Nothing to rollback.</info>');
+            $this->write(Info::class, 'Nothing to rollback.');
             return [];
         }
-        return $this->resetMigrations($migrations, $paths, $pretend);
+        return tap($this->resetMigrations($migrations, Arr::wrap($paths), $pretend), function () {
+            $this->output?->writeln('');
+        });
     }
     /**
      * Reset the given migrations.
      *
-     * @param  array  $migrations
-     * @param  array  $paths
+     * @param  string[]  $migrations
+     * @param  string[]  $paths
      * @param  bool  $pretend
      * @return array
      */
@@ -265,9 +301,7 @@ class Migrator
         // Since the getRan method that retrieves the migration name just gives us the
         // migration name, we will format the names into objects with the name as a
         // property on the objects so that we can pass it to the rollback method.
-        $migrations = collect($migrations)->map(function ($m) {
-            return (object) ['migration' => $m];
-        })->all();
+        $migrations = (new Collection($migrations))->map(fn($m) => (object) ['migration' => $m])->all();
         return $this->rollbackMigrations($migrations, $paths, compact('pretend'));
     }
     /**
@@ -285,18 +319,14 @@ class Migrator
         // pretend execution of the migration or we can run the real migration.
         $instance = $this->resolvePath($file);
         $name = $this->getMigrationName($file);
-        $this->note("<comment>Rolling back:</comment> {$name}");
         if ($pretend) {
             return $this->pretendToRun($instance, 'down');
         }
-        $startTime = microtime(\true);
-        $this->runMigration($instance, 'down');
-        $runTime = number_format((microtime(\true) - $startTime) * 1000, 2);
+        $this->write(Task::class, $name, fn() => $this->runMigration($instance, 'down'));
         // Once we have successfully run the migration "down" we will remove it from
         // the migration repository so it will be considered to have not been run
         // by the application then will be able to fire by any later operation.
         $this->repository->delete($migration);
-        $this->note("<info>Rolled back:</info>  {$name} ({$runTime}ms)");
     }
     /**
      * Run a migration inside a transaction if the database supports it.
@@ -326,19 +356,13 @@ class Migrator
      */
     protected function pretendToRun($migration, $method)
     {
-        try {
-            foreach ($this->getQueries($migration, $method) as $query) {
-                $name = get_class($migration);
-                $reflectionClass = new ReflectionClass($migration);
-                if ($reflectionClass->isAnonymous()) {
-                    $name = $this->getMigrationName($reflectionClass->getFileName());
-                }
-                $this->note("<info>{$name}:</info> {$query['query']}");
-            }
-        } catch (SchemaException $e) {
-            $name = get_class($migration);
-            $this->note("<info>{$name}:</info> failed to dump queries. This may be due to changing database columns using Doctrine, which is not supported while pretending to run migrations.");
+        $name = get_class($migration);
+        $reflectionClass = new ReflectionClass($migration);
+        if ($reflectionClass->isAnonymous()) {
+            $name = $this->getMigrationName($reflectionClass->getFileName());
         }
+        $this->write(TwoColumnDetail::class, $name);
+        $this->write(BulletList::class, (new Collection($this->getQueries($migration, $method)))->map(fn($query) => $query['query']));
     }
     /**
      * Get all of the queries that would be run for a migration.
@@ -400,8 +424,11 @@ class Migrator
         if (class_exists($class) && realpath($path) == (new ReflectionClass($class))->getFileName()) {
             return new $class();
         }
-        $migration = $this->files->getRequire($path);
-        return is_object($migration) ? $migration : new $class();
+        $migration = static::$requiredPathCache[$path] ??= $this->files->getRequire($path);
+        if (is_object($migration)) {
+            return method_exists($migration, '__construct') ? $this->files->getRequire($path) : clone $migration;
+        }
+        return new $class();
     }
     /**
      * Generate a migration class name based on the migration file name.
@@ -417,22 +444,16 @@ class Migrator
      * Get all of the migration files in a given path.
      *
      * @param  string|array  $paths
-     * @return array
+     * @return array<string, string>
      */
     public function getMigrationFiles($paths)
     {
-        return Collection::make($paths)->flatMap(function ($path) {
-            return Str::endsWith($path, '.php') ? [$path] : $this->files->glob($path . '/*_*.php');
-        })->filter()->values()->keyBy(function ($file) {
-            return $this->getMigrationName($file);
-        })->sortBy(function ($file, $key) {
-            return $key;
-        })->all();
+        return (new Collection($paths))->flatMap(fn($path) => str_ends_with($path, '.php') ? [$path] : $this->files->glob($path . '/*_*.php'))->filter()->values()->keyBy(fn($file) => $this->getMigrationName($file))->sortBy(fn($file, $key) => $key)->all();
     }
     /**
      * Require in all the migration files in a given path.
      *
-     * @param  array  $files
+     * @param  string[]  $files
      * @return void
      */
     public function requireFiles(array $files)
@@ -464,11 +485,21 @@ class Migrator
     /**
      * Get all of the custom migration paths.
      *
-     * @return array
+     * @return string[]
      */
     public function paths()
     {
         return $this->paths;
+    }
+    /**
+     * Set the pending migrations to skip.
+     *
+     * @param  list<string>  $migrations
+     * @return void
+     */
+    public static function withoutMigrations(array $migrations)
+    {
+        static::$withoutMigrations = $migrations;
     }
     /**
      * Get the default connection name.
@@ -490,9 +521,7 @@ class Migrator
     {
         $previousConnection = $this->resolver->getDefaultConnection();
         $this->setConnection($name);
-        return tap($callback(), function () use ($previousConnection) {
-            $this->setConnection($previousConnection);
-        });
+        return tap($callback(), fn() => $this->setConnection($previousConnection));
     }
     /**
      * Set the default connection name.
@@ -516,7 +545,21 @@ class Migrator
      */
     public function resolveConnection($connection)
     {
-        return $this->resolver->connection($connection ?: $this->connection);
+        if (static::$connectionResolverCallback) {
+            return call_user_func(static::$connectionResolverCallback, $this->resolver, $connection ?: $this->connection);
+        } else {
+            return $this->resolver->connection($connection ?: $this->connection);
+        }
+    }
+    /**
+     * Set a connection resolver callback.
+     *
+     * @param  \Closure  $callback
+     * @return void
+     */
+    public static function resolveConnectionsUsing(Closure $callback)
+    {
+        static::$connectionResolverCallback = $callback;
     }
     /**
      * Get the schema grammar out of a migration connection.
@@ -566,7 +609,7 @@ class Migrator
      */
     public function deleteRepository()
     {
-        return $this->repository->deleteRepository();
+        $this->repository->deleteRepository();
     }
     /**
      * Get the file system instance.
@@ -589,15 +632,22 @@ class Migrator
         return $this;
     }
     /**
-     * Write a note to the console's output.
+     * Write to the console's output.
      *
-     * @param  string  $message
+     * @param  string  $component
+     * @param  array<int, string>|string  ...$arguments
      * @return void
      */
-    protected function note($message)
+    protected function write($component, ...$arguments)
     {
-        if ($this->output) {
-            $this->output->writeln($message);
+        if ($this->output && class_exists($component)) {
+            (new $component($this->output))->render(...$arguments);
+        } else {
+            foreach ($arguments as $argument) {
+                if (is_callable($argument)) {
+                    $argument();
+                }
+            }
         }
     }
     /**
@@ -608,8 +658,6 @@ class Migrator
      */
     public function fireMigrationEvent($event)
     {
-        if ($this->events) {
-            $this->events->dispatch($event);
-        }
+        $this->events?->dispatch($event);
     }
 }

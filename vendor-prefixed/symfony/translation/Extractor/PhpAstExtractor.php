@@ -10,6 +10,7 @@
  */
 namespace CbxTaxonomyScoped\Symfony\Component\Translation\Extractor;
 
+use CbxTaxonomyScoped\PhpParser\Error;
 use CbxTaxonomyScoped\PhpParser\NodeTraverser;
 use CbxTaxonomyScoped\PhpParser\NodeVisitor;
 use CbxTaxonomyScoped\PhpParser\Parser;
@@ -45,12 +46,16 @@ final class PhpAstExtractor extends AbstractFileExtractor implements ExtractorIn
             // This is needed to resolve namespaces in class methods/constants.
             $nameResolver = new NodeVisitor\NameResolver();
             $traverser->addVisitor($nameResolver);
-            /** @var AbstractVisitor&NodeVisitor $visitor */
             foreach ($this->visitors as $visitor) {
                 $visitor->initialize($catalogue, $file, $this->prefix);
                 $traverser->addVisitor($visitor);
             }
-            $nodes = $this->parser->parse(file_get_contents($file));
+            try {
+                $nodes = $this->parser->parse(file_get_contents($file));
+            } catch (Error) {
+                // ignore files with syntax errors, these should be fixed by using a linter
+                continue;
+            }
             $traverser->traverse($nodes);
         }
     }

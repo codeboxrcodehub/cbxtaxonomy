@@ -23,10 +23,7 @@ use CbxTaxonomyScoped\Symfony\Component\Translation\MessageCatalogueInterface;
  */
 class TargetOperation extends AbstractOperation
 {
-    /**
-     * @return void
-     */
-    protected function processDomain(string $domain)
+    protected function processDomain(string $domain): void
     {
         $this->messages[$domain] = ['all' => [], 'new' => [], 'obsolete' => []];
         $intlDomain = $domain . MessageCatalogueInterface::INTL_DOMAIN_SUFFIX;

@@ -162,7 +162,8 @@ class Hooks {
 		if ( function_exists( 'write_log' ) ) {
 			write_log( "taxonomy save here is the id => " . $type );
 		} else {
-			error_log( "taxonomy save here is the id => " . $type );//phpcs:ignore WARNING	WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			//phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log( "taxonomy save here is the id => " . $type );
 		}
 	}//end of cbxtaxonomy_taxonomy_save_before_test
 

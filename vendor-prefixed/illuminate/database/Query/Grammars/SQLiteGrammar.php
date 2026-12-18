@@ -4,7 +4,9 @@ namespace CbxTaxonomyScoped\Illuminate\Database\Query\Grammars;
 
 use CbxTaxonomyScoped\Illuminate\Database\Query\Builder;
 use CbxTaxonomyScoped\Illuminate\Support\Arr;
+use CbxTaxonomyScoped\Illuminate\Support\Collection;
 use CbxTaxonomyScoped\Illuminate\Support\Str;
+use InvalidArgumentException;
 class SQLiteGrammar extends Grammar
 {
     /**
@@ -33,6 +35,32 @@ class SQLiteGrammar extends Grammar
     protected function wrapUnion($sql)
     {
         return 'select * from (' . $sql . ')';
+    }
+    /**
+     * Compile a "where like" clause.
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @param  array  $where
+     * @return string
+     */
+    protected function whereLike(Builder $query, $where)
+    {
+        if ($where['caseSensitive'] == \false) {
+            return parent::whereLike($query, $where);
+        }
+        $where['operator'] = $where['not'] ? 'not glob' : 'glob';
+        return $this->whereBasic($query, $where);
+    }
+    /**
+     * Convert a LIKE pattern to a GLOB pattern using simple string replacement.
+     *
+     * @param  string  $value
+     * @param  bool  $caseSensitive
+     * @return string
+     */
+    public function prepareWhereLikeBinding($value, $caseSensitive)
+    {
+        return $caseSensitive === \false ? $value : str_replace(['*', '?', '%', '_'], ['[*]', '[?]', '*', '?'], $value);
     }
     /**
      * Compile a "where date" clause.
@@ -103,6 +131,20 @@ class SQLiteGrammar extends Grammar
         return "strftime('{$type}', {$this->wrap($where['column'])}) {$where['operator']} cast({$value} as text)";
     }
     /**
+     * Compile the index hints for the query.
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @param  \Illuminate\Database\Query\IndexHint  $indexHint
+     * @return string
+     */
+    protected function compileIndexHint(Builder $query, $indexHint)
+    {
+        if (!preg_match('/^[a-zA-Z0-9_$]+$/', $indexHint->index)) {
+            throw new InvalidArgumentException('Index name contains invalid characters.');
+        }
+        return $indexHint->type === 'force' ? "indexed by {$indexHint->index}" : '';
+    }
+    /**
      * Compile a "JSON length" statement into SQL.
      *
      * @param  string  $column
@@ -114,6 +156,54 @@ class SQLiteGrammar extends Grammar
     {
         [$field, $path] = $this->wrapJsonFieldAndPath($column);
         return 'json_array_length(' . $field . $path . ') ' . $operator . ' ' . $value;
+    }
+    /**
+     * Compile a "JSON contains" statement into SQL.
+     *
+     * @param  string  $column
+     * @param  mixed  $value
+     * @return string
+     */
+    protected function compileJsonContains($column, $value)
+    {
+        [$field, $path] = $this->wrapJsonFieldAndPath($column);
+        return 'exists (select 1 from json_each(' . $field . $path . ') where ' . $this->wrap('json_each.value') . ' is ' . $value . ')';
+    }
+    /**
+     * Prepare the binding for a "JSON contains" statement.
+     *
+     * @param  mixed  $binding
+     * @return mixed
+     */
+    public function prepareBindingForJsonContains($binding)
+    {
+        return $binding;
+    }
+    /**
+     * Compile a "JSON contains key" statement into SQL.
+     *
+     * @param  string  $column
+     * @return string
+     */
+    protected function compileJsonContainsKey($column)
+    {
+        [$field, $path] = $this->wrapJsonFieldAndPath($column);
+        return 'json_type(' . $field . $path . ') is not null';
+    }
+    /**
+     * Compile a group limit clause.
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @return string
+     */
+    protected function compileGroupLimit(Builder $query)
+    {
+        $version = $query->getConnection()->getServerVersion();
+        if (version_compare($version, '3.25.0') >= 0) {
+            return parent::compileGroupLimit($query);
+        }
+        $query->groupLimit = null;
+        return $this->compileSelect($query);
     }
     /**
      * Compile an update statement into SQL.
@@ -141,6 +231,18 @@ class SQLiteGrammar extends Grammar
         return Str::replaceFirst('insert', 'insert or ignore', $this->compileInsert($query, $values));
     }
     /**
+     * Compile an insert ignore statement using a subquery into SQL.
+     *
+     * @param  \Illuminate\Database\Query\Builder  $query
+     * @param  array  $columns
+     * @param  string  $sql
+     * @return string
+     */
+    public function compileInsertOrIgnoreUsing(Builder $query, array $columns, string $sql)
+    {
+        return Str::replaceFirst('insert', 'insert or ignore', $this->compileInsertUsing($query, $columns, $sql));
+    }
+    /**
      * Compile the columns for an update statement.
      *
      * @param  \Illuminate\Database\Query\Builder  $query
@@ -150,7 +252,7 @@ class SQLiteGrammar extends Grammar
     protected function compileUpdateColumns(Builder $query, array $values)
     {
         $jsonGroups = $this->groupJsonColumnsForUpdate($values);
-        return collect($values)->reject(function ($value, $key) {
+        return (new Collection($values))->reject(function ($value, $key) {
             return $this->isJsonSelector($key);
         })->merge($jsonGroups)->map(function ($value, $key) use ($jsonGroups) {
             $column = last(explode('.', $key));
@@ -171,7 +273,7 @@ class SQLiteGrammar extends Grammar
     {
         $sql = $this->compileInsert($query, $values);
         $sql .= ' on conflict (' . $this->columnize($uniqueBy) . ') do update set ';
-        $columns = collect($update)->map(function ($value, $key) {
+        $columns = (new Collection($update))->map(function ($value, $key) {
             return is_numeric($key) ? $this->wrap($value) . ' = ' . $this->wrapValue('excluded') . '.' . $this->wrap($value) : $this->wrap($key) . ' = ' . $this->parameter($value);
         })->implode(', ');
         return $sql . $columns;
@@ -228,11 +330,7 @@ class SQLiteGrammar extends Grammar
     public function prepareBindingsForUpdate(array $bindings, array $values)
     {
         $groups = $this->groupJsonColumnsForUpdate($values);
-        $values = collect($values)->reject(function ($value, $key) {
-            return $this->isJsonSelector($key);
-        })->merge($groups)->map(function ($value) {
-            return is_array($value) ? json_encode($value) : $value;
-        })->all();
+        $values = (new Collection($values))->reject(fn($value, $key) => $this->isJsonSelector($key))->merge($groups)->map(fn($value) => is_array($value) ? json_encode($value) : $value)->all();
         $cleanBindings = Arr::except($bindings, 'select');
         return array_values(array_merge($values, Arr::flatten($cleanBindings)));
     }
@@ -270,7 +368,7 @@ class SQLiteGrammar extends Grammar
      */
     public function compileTruncate(Builder $query)
     {
-        return ['delete from sqlite_sequence where name = ?' => [$query->from], 'delete from ' . $this->wrapTable($query->from) => []];
+        return ['delete from sqlite_sequence where name = ?' => [$this->getTablePrefix() . $query->from], 'delete from ' . $this->wrapTable($query->from) => []];
     }
     /**
      * Wrap the given JSON selector.

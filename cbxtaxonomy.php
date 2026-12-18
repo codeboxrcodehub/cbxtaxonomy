@@ -16,7 +16,7 @@
  * Plugin Name:       CBX Taxonomy
  * Plugin URI:        https://github.com/codeboxrcodehub/cbxtaxonomy
  * Description:       Custom taxonomy system for custom table/custom object types. This feature plugin is required for ComfortResume, ComfortJob and others plugins.
- * Version:           1.0.4
+ * Version:           1.0.5
  *  Requires at least: 5.3
  *  Requires PHP:      8.2
  * Author:            Codeboxr
@@ -35,7 +35,7 @@ if ( ! defined( 'WPINC' ) ) {
 use Cbx\Taxonomy\CBXTaxonomyHelper;
 
 defined( 'CBXTAXONOMY_PLUGIN_NAME' ) or define( 'CBXTAXONOMY_PLUGIN_NAME', 'cbxtaxonomy' );
-defined( 'CBXTAXONOMY_PLUGIN_VERSION' ) or define( 'CBXTAXONOMY_PLUGIN_VERSION', '1.0.4' );
+defined( 'CBXTAXONOMY_PLUGIN_VERSION' ) or define( 'CBXTAXONOMY_PLUGIN_VERSION', '1.0.5' );
 defined( 'CBXTAXONOMY_BASE_NAME' ) or define( 'CBXTAXONOMY_BASE_NAME', plugin_basename( __FILE__ ) );
 defined( 'CBXTAXONOMY_ROOT_PATH' ) or define( 'CBXTAXONOMY_ROOT_PATH', plugin_dir_path( __FILE__ ) );
 defined( 'CBXTAXONOMY_ROOT_URL' ) or define( 'CBXTAXONOMY_ROOT_URL', plugin_dir_url( __FILE__ ) );
@@ -49,27 +49,27 @@ if ( ! class_exists( 'CBXTaxonomy', false ) ) {
 }
 
 
-register_activation_hook( __FILE__, 'activate_cbxtaxonomy' );
-register_deactivation_hook( __FILE__, 'deactivate_cbxtaxonomy' );
+register_activation_hook( __FILE__, 'cbxtaxonomy_activate' );
+register_deactivation_hook( __FILE__, 'cbxtaxonomy_deactivate' );
 
 /**
  *  * The code that runs during plugin activation.
  * The code that runs during plugin deactivation.
  */
-function activate_cbxtaxonomy() {
+function cbxtaxonomy_activate() {
 	cbxtaxonomy();
 
 	CBXTaxonomyHelper::load_orm();
 	CBXTaxonomyHelper::active_plugin();
-}//end function activate_cbxtaxonomy
+}//end function cbxtaxonomy_activate
 
 /**
  * The code that runs during plugin deactivation.
  */
-function deactivate_cbxtaxonomy() {
+function cbxtaxonomy_deactivate() {
 	//cbxtaxonomy();
 	//CBXTaxonomyHelper::load_orm();
-}//end function deactivate_cbxtaxonomy
+}//end function cbxtaxonomy_deactivate
 
 
 /**
@@ -82,7 +82,7 @@ function cbxtaxonomy() { // phpcs:ignore WordPress.NamingConventions.ValidFuncti
 
 	// If the global variable is not already set, initialize it
 	if ( ! isset( $cbxtaxonomy ) ) {
-		$cbxtaxonomy = run_cbxtaxonomy();
+		$cbxtaxonomy = cbxtaxonomy_run();
 	}
 
 	return $cbxtaxonomy;
@@ -92,15 +92,15 @@ function cbxtaxonomy() { // phpcs:ignore WordPress.NamingConventions.ValidFuncti
  * Initialize ComfortResume pro plugin
  * @since 1.0.0
  */
-function run_cbxtaxonomy() {
+function cbxtaxonomy_run() {
 	return CBXTaxonomy::instance();
-}//end function run_cbxtaxonomy
+}//end function cbxtaxonomy_run
 
 /**
  * Init cbxtaxonomy plugin
  */
 function cbxtaxonomy_init() {
-	$GLOBALS['cbxtaxonomy'] = run_cbxtaxonomy();
+	$GLOBALS['cbxtaxonomy'] = cbxtaxonomy_run();
 }//end function cbxtaxonomy_init
 
 add_action( 'plugins_loaded', 'cbxtaxonomy_init' );

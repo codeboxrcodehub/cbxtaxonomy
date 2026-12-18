@@ -3,18 +3,25 @@
 namespace CbxTaxonomyScoped\Illuminate\Database\Eloquent\Relations;
 
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Builder;
-use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Collection;
+use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Model;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Relations\Concerns\ComparesRelatedModels;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Relations\Concerns\InteractsWithDictionary;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Relations\Concerns\SupportsDefaultModels;
+use function CbxTaxonomyScoped\Illuminate\Support\enum_value;
+/**
+ * @template TRelatedModel of \Illuminate\Database\Eloquent\Model
+ * @template TDeclaringModel of \Illuminate\Database\Eloquent\Model
+ *
+ * @extends \Illuminate\Database\Eloquent\Relations\Relation<TRelatedModel, TDeclaringModel, ?TRelatedModel>
+ */
 class BelongsTo extends Relation
 {
     use ComparesRelatedModels, InteractsWithDictionary, SupportsDefaultModels;
     /**
      * The child model instance of the relation.
      *
-     * @var \Illuminate\Database\Eloquent\Model
+     * @var TDeclaringModel
      */
     protected $child;
     /**
@@ -38,8 +45,8 @@ class BelongsTo extends Relation
     /**
      * Create a new belongs to relationship instance.
      *
-     * @param  \Illuminate\Database\Eloquent\Builder  $query
-     * @param  \Illuminate\Database\Eloquent\Model  $child
+     * @param  \Illuminate\Database\Eloquent\Builder<TRelatedModel>  $query
+     * @param  TDeclaringModel  $child
      * @param  string  $foreignKey
      * @param  string  $ownerKey
      * @param  string  $relationName
@@ -56,14 +63,10 @@ class BelongsTo extends Relation
         $this->child = $child;
         parent::__construct($query, $child);
     }
-    /**
-     * Get the results of the relationship.
-     *
-     * @return mixed
-     */
+    /** @inheritDoc */
     public function getResults()
     {
-        if (is_null($this->child->{$this->foreignKey})) {
+        if (is_null($this->getForeignKeyFrom($this->child))) {
             return $this->getDefaultFor($this->parent);
         }
         return $this->query->first() ?: $this->getDefaultFor($this->parent);
@@ -79,29 +82,24 @@ class BelongsTo extends Relation
             // For belongs to relationships, which are essentially the inverse of has one
             // or has many relationships, we need to actually query on the primary key
             // of the related models matching on the foreign key that's on a parent.
-            $table = $this->related->getTable();
-            $this->query->where($table . '.' . $this->ownerKey, '=', $this->child->{$this->foreignKey});
+            $key = $this->getQualifiedOwnerKeyName();
+            $this->query->where($key, '=', $this->getForeignKeyFrom($this->child));
         }
     }
-    /**
-     * Set the constraints for an eager load of the relation.
-     *
-     * @param  array  $models
-     * @return void
-     */
+    /** @inheritDoc */
     public function addEagerConstraints(array $models)
     {
         // We'll grab the primary key name of the related models since it could be set to
         // a non-standard name and not "id". We will then construct the constraint for
         // our eagerly loading query so it returns the proper models from execution.
-        $key = $this->related->getTable() . '.' . $this->ownerKey;
+        $key = $this->getQualifiedOwnerKeyName();
         $whereIn = $this->whereInMethod($this->related, $this->ownerKey);
-        $this->query->{$whereIn}($key, $this->getEagerModelKeys($models));
+        $this->whereInEager($whereIn, $key, $this->getEagerModelKeys($models));
     }
     /**
      * Gather the keys from an array of related models.
      *
-     * @param  array  $models
+     * @param  array<int, TDeclaringModel>  $models
      * @return array
      */
     protected function getEagerModelKeys(array $models)
@@ -111,20 +109,14 @@ class BelongsTo extends Relation
         // to query for via the eager loading query. We will add them to an array then
         // execute a "where in" statement to gather up all of those related records.
         foreach ($models as $model) {
-            if (!is_null($value = $model->{$this->foreignKey})) {
+            if (!is_null($value = $this->getForeignKeyFrom($model))) {
                 $keys[] = $value;
             }
         }
         sort($keys);
         return array_values(array_unique($keys));
     }
-    /**
-     * Initialize the relation on a set of models.
-     *
-     * @param  array  $models
-     * @param  string  $relation
-     * @return array
-     */
+    /** @inheritDoc */
     public function initRelation(array $models, $relation)
     {
         foreach ($models as $model) {
@@ -132,31 +124,22 @@ class BelongsTo extends Relation
         }
         return $models;
     }
-    /**
-     * Match the eagerly loaded results to their parents.
-     *
-     * @param  array  $models
-     * @param  \Illuminate\Database\Eloquent\Collection  $results
-     * @param  string  $relation
-     * @return array
-     */
-    public function match(array $models, Collection $results, $relation)
+    /** @inheritDoc */
+    public function match(array $models, EloquentCollection $results, $relation)
     {
-        $foreign = $this->foreignKey;
-        $owner = $this->ownerKey;
         // First we will get to build a dictionary of the child models by their primary
         // key of the relationship, then we can easily match the children back onto
         // the parents using that dictionary and the primary key of the children.
         $dictionary = [];
         foreach ($results as $result) {
-            $attribute = $this->getDictionaryKey($result->getAttribute($owner));
+            $attribute = $this->getDictionaryKey($this->getRelatedKeyFrom($result));
             $dictionary[$attribute] = $result;
         }
         // Once we have the dictionary constructed, we can loop through all the parents
         // and match back onto their children using these keys of the dictionary and
         // the primary key of the children to map them onto the correct instances.
         foreach ($models as $model) {
-            $attribute = $this->getDictionaryKey($model->{$foreign});
+            $attribute = $this->getDictionaryKey($this->getForeignKeyFrom($model));
             if (isset($dictionary[$attribute])) {
                 $model->setRelation($relation, $dictionary[$attribute]);
             }
@@ -166,8 +149,8 @@ class BelongsTo extends Relation
     /**
      * Associate the model instance to the given parent.
      *
-     * @param  \Illuminate\Database\Eloquent\Model|int|string|null  $model
-     * @return \Illuminate\Database\Eloquent\Model
+     * @param  TRelatedModel|int|string|null  $model
+     * @return TDeclaringModel
      */
     public function associate($model)
     {
@@ -183,7 +166,7 @@ class BelongsTo extends Relation
     /**
      * Dissociate previously associated model from the given parent.
      *
-     * @return \Illuminate\Database\Eloquent\Model
+     * @return TDeclaringModel
      */
     public function dissociate()
     {
@@ -193,20 +176,24 @@ class BelongsTo extends Relation
     /**
      * Alias of "dissociate" method.
      *
-     * @return \Illuminate\Database\Eloquent\Model
+     * @return TDeclaringModel
      */
     public function disassociate()
     {
         return $this->dissociate();
     }
     /**
-     * Add the constraints for a relationship query.
+     * Touch all of the related models for the relationship.
      *
-     * @param  \Illuminate\Database\Eloquent\Builder  $query
-     * @param  \Illuminate\Database\Eloquent\Builder  $parentQuery
-     * @param  array|mixed  $columns
-     * @return \Illuminate\Database\Eloquent\Builder
+     * @return void
      */
+    public function touch()
+    {
+        if (!is_null($this->getParentKey())) {
+            parent::touch();
+        }
+    }
+    /** @inheritDoc */
     public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*'])
     {
         if ($parentQuery->getQuery()->from == $query->getQuery()->from) {
@@ -217,10 +204,10 @@ class BelongsTo extends Relation
     /**
      * Add the constraints for a relationship query on the same table.
      *
-     * @param  \Illuminate\Database\Eloquent\Builder  $query
-     * @param  \Illuminate\Database\Eloquent\Builder  $parentQuery
+     * @param  \Illuminate\Database\Eloquent\Builder<TRelatedModel>  $query
+     * @param  \Illuminate\Database\Eloquent\Builder<TDeclaringModel>  $parentQuery
      * @param  array|mixed  $columns
-     * @return \Illuminate\Database\Eloquent\Builder
+     * @return \Illuminate\Database\Eloquent\Builder<TRelatedModel>
      */
     public function getRelationExistenceQueryForSelfRelation(Builder $query, Builder $parentQuery, $columns = ['*'])
     {
@@ -240,8 +227,8 @@ class BelongsTo extends Relation
     /**
      * Make a new related instance for the given model.
      *
-     * @param  \Illuminate\Database\Eloquent\Model  $parent
-     * @return \Illuminate\Database\Eloquent\Model
+     * @param  TDeclaringModel  $parent
+     * @return TRelatedModel
      */
     protected function newRelatedInstanceFor(Model $parent)
     {
@@ -250,7 +237,7 @@ class BelongsTo extends Relation
     /**
      * Get the child of the relationship.
      *
-     * @return \Illuminate\Database\Eloquent\Model
+     * @return TDeclaringModel
      */
     public function getChild()
     {
@@ -281,7 +268,7 @@ class BelongsTo extends Relation
      */
     public function getParentKey()
     {
-        return $this->child->{$this->foreignKey};
+        return $this->getForeignKeyFrom($this->child);
     }
     /**
      * Get the associated key of the relationship.
@@ -302,14 +289,25 @@ class BelongsTo extends Relation
         return $this->related->qualifyColumn($this->ownerKey);
     }
     /**
-     * Get the value of the model's associated key.
+     * Get the value of the model's foreign key.
      *
-     * @param  \Illuminate\Database\Eloquent\Model  $model
-     * @return mixed
+     * @param  TRelatedModel  $model
+     * @return int|string
      */
     protected function getRelatedKeyFrom(Model $model)
     {
         return $model->{$this->ownerKey};
+    }
+    /**
+     * Get the value of the model's foreign key.
+     *
+     * @param  TDeclaringModel  $model
+     * @return mixed
+     */
+    protected function getForeignKeyFrom(Model $model)
+    {
+        $foreignKey = $model->{$this->foreignKey};
+        return enum_value($foreignKey);
     }
     /**
      * Get the name of the relationship.

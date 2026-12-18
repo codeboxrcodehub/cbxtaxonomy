@@ -36,7 +36,7 @@ class DatabaseServiceProvider extends ServiceProvider
     {
         Model::clearBootedModels();
         $this->registerConnectionServices();
-        $this->registerEloquentFactory();
+        $this->registerFakerGenerator();
         $this->registerQueueableEntityResolver();
     }
     /**
@@ -61,16 +61,19 @@ class DatabaseServiceProvider extends ServiceProvider
         $this->app->bind('db.connection', function ($app) {
             return $app['db']->connection();
         });
+        $this->app->bind('db.schema', function ($app) {
+            return $app['db']->connection()->getSchemaBuilder();
+        });
         $this->app->singleton('db.transactions', function ($app) {
             return new DatabaseTransactionsManager();
         });
     }
     /**
-     * Register the Eloquent factory instance in the container.
+     * Register the Faker Generator instance in the container.
      *
      * @return void
      */
-    protected function registerEloquentFactory()
+    protected function registerFakerGenerator()
     {
         $this->app->singleton(FakerGenerator::class, function ($app, $parameters) {
             $locale = $parameters['locale'] ?? $app['config']->get('app.faker_locale', 'en_US');

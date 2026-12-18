@@ -4,14 +4,14 @@ namespace CbxTaxonomyScoped\Illuminate\Database\Eloquent\Casts;
 
 use CbxTaxonomyScoped\Illuminate\Contracts\Database\Eloquent\Castable;
 use CbxTaxonomyScoped\Illuminate\Contracts\Database\Eloquent\CastsAttributes;
-use CbxTaxonomyScoped\Illuminate\Support\Str;
+use CbxTaxonomyScoped\Illuminate\Support\Stringable;
 class AsStringable implements Castable
 {
     /**
      * Get the caster class to use when casting from / to this cast target.
      *
      * @param  array  $arguments
-     * @return object|string
+     * @return \Illuminate\Contracts\Database\Eloquent\CastsAttributes<\Illuminate\Support\Stringable, string|\Stringable>
      */
     public static function castUsing(array $arguments)
     {
@@ -19,7 +19,7 @@ class AsStringable implements Castable
         {
             public function get($model, $key, $value, $attributes)
             {
-                return isset($value) ? Str::of($value) : null;
+                return isset($value) ? new Stringable($value) : null;
             }
             public function set($model, $key, $value, $attributes)
             {

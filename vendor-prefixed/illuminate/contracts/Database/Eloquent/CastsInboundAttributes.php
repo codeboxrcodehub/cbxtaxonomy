@@ -2,6 +2,7 @@
 
 namespace CbxTaxonomyScoped\Illuminate\Contracts\Database\Eloquent;
 
+use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Model;
 interface CastsInboundAttributes
 {
     /**
@@ -10,8 +11,8 @@ interface CastsInboundAttributes
      * @param  \Illuminate\Database\Eloquent\Model  $model
      * @param  string  $key
      * @param  mixed  $value
-     * @param  array  $attributes
+     * @param  array<string, mixed>  $attributes
      * @return mixed
      */
-    public function set($model, string $key, $value, array $attributes);
+    public function set(Model $model, string $key, mixed $value, array $attributes);
 }

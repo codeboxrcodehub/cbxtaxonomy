@@ -31,7 +31,7 @@ if ( ! function_exists( 'cbxtaxonomy_most_used_tags' ) ) {
 	}//end function cbxtaxonomy_most_used_tags
 }
 
-if ( ! function_exists( 'get_taxonomies' ) ) {
+if ( ! function_exists( 'cbxtaxonomy_get_taxonomies' ) ) {
 	/**
 	 * Get all Taxonomies
 	 *
@@ -40,7 +40,7 @@ if ( ! function_exists( 'get_taxonomies' ) ) {
 	 *
 	 * @return \Illuminate\Database\Eloquent\Builder[]|\Illuminate\Database\Eloquent\Collection
 	 */
-	function get_taxonomies( $taxonomy, $limit = 0 ) {
+	function cbxtaxonomy_get_taxonomies( $taxonomy, $limit = 0 ) {
 		$taxonomies = \Cbx\Taxonomy\Models\Taxonomy::query()
 		                                           ->where( "type", $taxonomy );
 		if ( $limit == - 1 ) {
@@ -48,7 +48,7 @@ if ( ! function_exists( 'get_taxonomies' ) ) {
 		}
 
 		return $taxonomies->limit( $limit )->get();
-	}
+	}//end method cbxtaxonomy_get_taxonomies
 }
 
 if ( ! function_exists( 'cbxtaxonomy_check_exists' ) ) {

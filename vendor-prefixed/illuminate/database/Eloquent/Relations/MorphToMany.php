@@ -5,6 +5,13 @@ namespace CbxTaxonomyScoped\Illuminate\Database\Eloquent\Relations;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Builder;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Model;
 use CbxTaxonomyScoped\Illuminate\Support\Arr;
+use CbxTaxonomyScoped\Illuminate\Support\Collection;
+/**
+ * @template TRelatedModel of \Illuminate\Database\Eloquent\Model
+ * @template TDeclaringModel of \Illuminate\Database\Eloquent\Model
+ *
+ * @extends \Illuminate\Database\Eloquent\Relations\BelongsToMany<TRelatedModel, TDeclaringModel>
+ */
 class MorphToMany extends BelongsToMany
 {
     /**
@@ -30,8 +37,8 @@ class MorphToMany extends BelongsToMany
     /**
      * Create a new morph to many relationship instance.
      *
-     * @param  \Illuminate\Database\Eloquent\Builder  $query
-     * @param  \Illuminate\Database\Eloquent\Model  $parent
+     * @param  \Illuminate\Database\Eloquent\Builder<TRelatedModel>  $query
+     * @param  TDeclaringModel  $parent
      * @param  string  $name
      * @param  string  $table
      * @param  string  $foreignPivotKey
@@ -60,12 +67,7 @@ class MorphToMany extends BelongsToMany
         $this->query->where($this->qualifyPivotColumn($this->morphType), $this->morphClass);
         return $this;
     }
-    /**
-     * Set the constraints for an eager load of the relation.
-     *
-     * @param  array  $models
-     * @return void
-     */
+    /** @inheritDoc */
     public function addEagerConstraints(array $models)
     {
         parent::addEagerConstraints($models);
@@ -82,14 +84,7 @@ class MorphToMany extends BelongsToMany
     {
         return Arr::add(parent::baseAttachRecord($id, $timed), $this->morphType, $this->morphClass);
     }
-    /**
-     * Add the constraints for a relationship count query.
-     *
-     * @param  \Illuminate\Database\Eloquent\Builder  $query
-     * @param  \Illuminate\Database\Eloquent\Builder  $parentQuery
-     * @param  array|mixed  $columns
-     * @return \Illuminate\Database\Eloquent\Builder
-     */
+    /** @inheritDoc */
     public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*'])
     {
         return parent::getRelationExistenceQuery($query, $parentQuery, $columns)->where($this->qualifyPivotColumn($this->morphType), $this->morphClass);
@@ -97,7 +92,7 @@ class MorphToMany extends BelongsToMany
     /**
      * Get the pivot models that are currently attached.
      *
-     * @return \Illuminate\Support\Collection
+     * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Eloquent\Relations\Pivot|\Illuminate\Database\Eloquent\Relations\MorphPivot>
      */
     protected function getCurrentlyAttachedPivots()
     {
@@ -124,8 +119,9 @@ class MorphToMany extends BelongsToMany
     public function newPivot(array $attributes = [], $exists = \false)
     {
         $using = $this->using;
+        $attributes = array_merge([$this->morphType => $this->morphClass], $attributes);
         $pivot = $using ? $using::fromRawAttributes($this->parent, $attributes, $this->table, $exists) : MorphPivot::fromAttributes($this->parent, $attributes, $this->table, $exists);
-        $pivot->setPivotKeys($this->foreignPivotKey, $this->relatedPivotKey)->setMorphType($this->morphType)->setMorphClass($this->morphClass);
+        $pivot->setPivotKeys($this->foreignPivotKey, $this->relatedPivotKey)->setRelatedModel($this->related)->setMorphType($this->morphType)->setMorphClass($this->morphClass);
         return $pivot;
     }
     /**
@@ -138,7 +134,7 @@ class MorphToMany extends BelongsToMany
     protected function aliasedPivotColumns()
     {
         $defaults = [$this->foreignPivotKey, $this->relatedPivotKey, $this->morphType];
-        return collect(array_merge($defaults, $this->pivotColumns))->map(function ($column) {
+        return (new Collection(array_merge($defaults, $this->pivotColumns)))->map(function ($column) {
             return $this->qualifyPivotColumn($column) . ' as pivot_' . $column;
         })->unique()->all();
     }
@@ -150,6 +146,15 @@ class MorphToMany extends BelongsToMany
     public function getMorphType()
     {
         return $this->morphType;
+    }
+    /**
+     * Get the fully qualified morph type for the relation.
+     *
+     * @return string
+     */
+    public function getQualifiedMorphTypeName()
+    {
+        return $this->qualifyPivotColumn($this->morphType);
     }
     /**
      * Get the class name of the parent model.

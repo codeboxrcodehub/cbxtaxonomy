@@ -4,10 +4,13 @@ namespace CbxTaxonomyScoped\Illuminate\Database\Console;
 
 use CbxTaxonomyScoped\Illuminate\Console\Command;
 use CbxTaxonomyScoped\Illuminate\Console\ConfirmableTrait;
+use CbxTaxonomyScoped\Illuminate\Console\Prohibitable;
+use CbxTaxonomyScoped\Symfony\Component\Console\Attribute\AsCommand;
 use CbxTaxonomyScoped\Symfony\Component\Console\Input\InputOption;
+#[AsCommand(name: 'db:wipe')]
 class WipeCommand extends Command
 {
-    use ConfirmableTrait;
+    use ConfirmableTrait, Prohibitable;
     /**
      * The console command name.
      *
@@ -27,19 +30,19 @@ class WipeCommand extends Command
      */
     public function handle()
     {
-        if (!$this->confirmToProceed()) {
-            return 1;
+        if ($this->isProhibited() || !$this->confirmToProceed()) {
+            return Command::FAILURE;
         }
         $database = $this->input->getOption('database');
         if ($this->option('drop-views')) {
             $this->dropAllViews($database);
-            $this->info('Dropped all views successfully.');
+            $this->components->info('Dropped all views successfully.');
         }
         $this->dropAllTables($database);
-        $this->info('Dropped all tables successfully.');
+        $this->components->info('Dropped all tables successfully.');
         if ($this->option('drop-types')) {
             $this->dropAllTypes($database);
-            $this->info('Dropped all types successfully.');
+            $this->components->info('Dropped all types successfully.');
         }
         return 0;
     }

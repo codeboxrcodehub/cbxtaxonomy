@@ -10,6 +10,18 @@ use CbxTaxonomyScoped\Illuminate\Contracts\Support\Jsonable;
 use CbxTaxonomyScoped\Illuminate\Support\Collection;
 use IteratorAggregate;
 use JsonSerializable;
+/**
+ * @template TKey of array-key
+ *
+ * @template-covariant TValue
+ *
+ * @extends AbstractCursorPaginator<TKey, TValue>
+ *
+ * @implements Arrayable<TKey, TValue>
+ * @implements ArrayAccess<TKey, TValue>
+ * @implements IteratorAggregate<TKey, TValue>
+ * @implements PaginatorContract<TKey, TValue>
+ */
 class CursorPaginator extends AbstractCursorPaginator implements Arrayable, ArrayAccess, Countable, IteratorAggregate, Jsonable, JsonSerializable, PaginatorContract
 {
     /**
@@ -21,7 +33,7 @@ class CursorPaginator extends AbstractCursorPaginator implements Arrayable, Arra
     /**
      * Create a new paginator instance.
      *
-     * @param  mixed  $items
+     * @param  Collection<TKey, TValue>|Arrayable<TKey, TValue>|iterable<TKey, TValue>|null  $items
      * @param  int  $perPage
      * @param  \Illuminate\Pagination\Cursor|null  $cursor
      * @param  array  $options  (path, query, fragment, pageName)
@@ -33,7 +45,7 @@ class CursorPaginator extends AbstractCursorPaginator implements Arrayable, Arra
         foreach ($options as $key => $value) {
             $this->{$key} = $value;
         }
-        $this->perPage = $perPage;
+        $this->perPage = (int) $perPage;
         $this->cursor = $cursor;
         $this->path = $this->path !== '/' ? rtrim($this->path, '/') : $this->path;
         $this->setItems($items);
@@ -41,12 +53,12 @@ class CursorPaginator extends AbstractCursorPaginator implements Arrayable, Arra
     /**
      * Set the items for the paginator.
      *
-     * @param  mixed  $items
+     * @param  Collection<TKey, TValue>|Arrayable<TKey, TValue>|iterable<TKey, TValue>|null  $items
      * @return void
      */
     protected function setItems($items)
     {
-        $this->items = $items instanceof Collection ? $items : Collection::make($items);
+        $this->items = $items instanceof Collection ? $items : new Collection($items);
         $this->hasMore = $this->items->count() > $this->perPage;
         $this->items = $this->items->slice(0, $this->perPage);
         if (!is_null($this->cursor) && $this->cursor->pointsToPreviousItems()) {
@@ -103,21 +115,29 @@ class CursorPaginator extends AbstractCursorPaginator implements Arrayable, Arra
         return is_null($this->cursor) || $this->cursor->pointsToPreviousItems() && !$this->hasMore;
     }
     /**
+     * Determine if the paginator is on the last page.
+     *
+     * @return bool
+     */
+    public function onLastPage()
+    {
+        return !$this->hasMorePages();
+    }
+    /**
      * Get the instance as an array.
      *
      * @return array
      */
     public function toArray()
     {
-        return ['data' => $this->items->toArray(), 'path' => $this->path(), 'per_page' => $this->perPage(), 'next_page_url' => $this->nextPageUrl(), 'prev_page_url' => $this->previousPageUrl()];
+        return ['data' => $this->items->toArray(), 'path' => $this->path(), 'per_page' => $this->perPage(), 'next_cursor' => $this->nextCursor()?->encode(), 'next_page_url' => $this->nextPageUrl(), 'prev_cursor' => $this->previousCursor()?->encode(), 'prev_page_url' => $this->previousPageUrl()];
     }
     /**
      * Convert the object into something JSON serializable.
      *
      * @return array
      */
-    #[\ReturnTypeWillChange]
-    public function jsonSerialize()
+    public function jsonSerialize(): array
     {
         return $this->toArray();
     }

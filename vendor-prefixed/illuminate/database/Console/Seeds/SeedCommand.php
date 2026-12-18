@@ -6,8 +6,10 @@ use CbxTaxonomyScoped\Illuminate\Console\Command;
 use CbxTaxonomyScoped\Illuminate\Console\ConfirmableTrait;
 use CbxTaxonomyScoped\Illuminate\Database\ConnectionResolverInterface as Resolver;
 use CbxTaxonomyScoped\Illuminate\Database\Eloquent\Model;
+use CbxTaxonomyScoped\Symfony\Component\Console\Attribute\AsCommand;
 use CbxTaxonomyScoped\Symfony\Component\Console\Input\InputArgument;
 use CbxTaxonomyScoped\Symfony\Component\Console\Input\InputOption;
+#[AsCommand(name: 'db:seed')]
 class SeedCommand extends Command
 {
     use ConfirmableTrait;
@@ -50,6 +52,7 @@ class SeedCommand extends Command
         if (!$this->confirmToProceed()) {
             return 1;
         }
+        $this->components->info('Seeding database.');
         $previousConnection = $this->resolver->getDefaultConnection();
         $this->resolver->setDefaultConnection($this->getDatabase());
         Model::unguarded(function () {
@@ -58,7 +61,6 @@ class SeedCommand extends Command
         if ($previousConnection) {
             $this->resolver->setDefaultConnection($previousConnection);
         }
-        $this->info('Database seeding completed successfully.');
         return 0;
     }
     /**
@@ -69,7 +71,7 @@ class SeedCommand extends Command
     protected function getSeeder()
     {
         $class = $this->input->getArgument('class') ?? $this->input->getOption('class');
-        if (strpos($class, '\\') === \false) {
+        if (!str_contains($class, '\\')) {
             $class = 'Database\Seeders\\' . $class;
         }
         if ($class === 'Database\Seeders\DatabaseSeeder' && !class_exists($class)) {

@@ -3,7 +3,9 @@
 namespace CbxTaxonomyScoped\Illuminate\Database;
 
 use CbxTaxonomyScoped\Illuminate\Console\Command;
-use CbxTaxonomyScoped\Illuminate\Container\Container;
+use CbxTaxonomyScoped\Illuminate\Console\View\Components\TwoColumnDetail;
+use CbxTaxonomyScoped\Illuminate\Contracts\Container\Container;
+use CbxTaxonomyScoped\Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use CbxTaxonomyScoped\Illuminate\Support\Arr;
 use InvalidArgumentException;
 abstract class Seeder
@@ -11,7 +13,7 @@ abstract class Seeder
     /**
      * The container instance.
      *
-     * @var \Illuminate\Container\Container
+     * @var \Illuminate\Contracts\Container\Container
      */
     protected $container;
     /**
@@ -20,6 +22,12 @@ abstract class Seeder
      * @var \Illuminate\Console\Command
      */
     protected $command;
+    /**
+     * Seeders that have been called at least one time.
+     *
+     * @var array
+     */
+    protected static $called = [];
     /**
      * Run the given seeder class.
      *
@@ -35,14 +43,16 @@ abstract class Seeder
             $seeder = $this->resolve($class);
             $name = get_class($seeder);
             if ($silent === \false && isset($this->command)) {
-                $this->command->getOutput()->writeln("<comment>Seeding:</comment> {$name}");
+                with(new TwoColumnDetail($this->command->getOutput()))->render($name, '<fg=yellow;options=bold>RUNNING</>');
             }
             $startTime = microtime(\true);
             $seeder->__invoke($parameters);
-            $runTime = number_format((microtime(\true) - $startTime) * 1000, 2);
             if ($silent === \false && isset($this->command)) {
-                $this->command->getOutput()->writeln("<info>Seeded:</info>  {$name} ({$runTime}ms)");
+                $runTime = number_format((microtime(\true) - $startTime) * 1000);
+                with(new TwoColumnDetail($this->command->getOutput()))->render($name, "<fg=gray>{$runTime} ms</> <fg=green;options=bold>DONE</>");
+                $this->command->getOutput()->writeln('');
             }
+            static::$called[] = $class;
         }
         return $this;
     }
@@ -69,6 +79,23 @@ abstract class Seeder
         $this->call($class, \true, $parameters);
     }
     /**
+     * Run the given seeder class once.
+     *
+     * @param  array|string  $class
+     * @param  bool  $silent
+     * @return void
+     */
+    public function callOnce($class, $silent = \false, array $parameters = [])
+    {
+        $classes = Arr::wrap($class);
+        foreach ($classes as $class) {
+            if (in_array($class, static::$called)) {
+                continue;
+            }
+            $this->call($class, $silent, $parameters);
+        }
+    }
+    /**
      * Resolve an instance of the given seeder class.
      *
      * @param  string  $class
@@ -90,7 +117,7 @@ abstract class Seeder
     /**
      * Set the IoC container instance.
      *
-     * @param  \Illuminate\Container\Container  $container
+     * @param  \Illuminate\Contracts\Container\Container  $container
      * @return $this
      */
     public function setContainer(Container $container)
@@ -122,6 +149,11 @@ abstract class Seeder
         if (!method_exists($this, 'run')) {
             throw new InvalidArgumentException('Method [run] missing from ' . get_class($this));
         }
-        return isset($this->container) ? $this->container->call([$this, 'run'], $parameters) : $this->run(...$parameters);
+        $callback = fn() => isset($this->container) ? $this->container->call([$this, 'run'], $parameters) : $this->run(...$parameters);
+        $uses = array_flip(class_uses_recursive(static::class));
+        if (isset($uses[WithoutModelEvents::class])) {
+            $callback = $this->withoutModelEvents($callback);
+        }
+        return $callback();
     }
 }

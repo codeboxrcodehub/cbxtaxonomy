@@ -77,7 +77,7 @@ class XliffFileDumper extends FileDumper
         $xliffBody = $xliffFile->appendChild($dom->createElement('body'));
         foreach ($messages->all($domain) as $source => $target) {
             $translation = $dom->createElement('trans-unit');
-            $translation->setAttribute('id', strtr(substr(base64_encode(hash('sha256', $source, \true)), 0, 7), '/+', '._'));
+            $translation->setAttribute('id', strtr(substr(base64_encode(hash('xxh128', $source, \true)), 0, 7), '/+', '._'));
             $translation->setAttribute('resname', $source);
             $s = $translation->appendChild($dom->createElement('source'));
             $s->appendChild($dom->createTextNode($source));
@@ -127,17 +127,18 @@ class XliffFileDumper extends FileDumper
             $xliffFile->setAttribute('id', $domain . '.' . $messages->getLocale());
         }
         if ($catalogueMetadata = $messages->getCatalogueMetadata('', $domain) ?? []) {
-            $xliff->setAttribute('xmlns:m', 'urn:oasis:names:tc:xliff:metadata:2.0');
-            $xliffMetadata = $xliffFile->appendChild($dom->createElement('m:metadata'));
+            $xliff->setAttribute('xmlns:mda', 'urn:oasis:names:tc:xliff:metadata:2.0');
+            $xliffMetadata = $xliffFile->appendChild($dom->createElement('mda:metadata'));
+            $xliffMetaGroup = $xliffMetadata->appendChild($dom->createElement('mda:metaGroup'));
             foreach ($catalogueMetadata as $key => $value) {
-                $xliffMeta = $xliffMetadata->appendChild($dom->createElement('prop'));
+                $xliffMeta = $xliffMetaGroup->appendChild($dom->createElement('mda:meta'));
                 $xliffMeta->setAttribute('type', $key);
                 $xliffMeta->appendChild($dom->createTextNode($value));
             }
         }
         foreach ($messages->all($domain) as $source => $target) {
             $translation = $dom->createElement('unit');
-            $translation->setAttribute('id', strtr(substr(base64_encode(hash('sha256', $source, \true)), 0, 7), '/+', '._'));
+            $translation->setAttribute('id', strtr(substr(base64_encode(hash('xxh128', $source, \true)), 0, 7), '/+', '._'));
             if (\strlen($source) <= 80) {
                 $translation->setAttribute('name', $source);
             }
@@ -157,6 +158,11 @@ class XliffFileDumper extends FileDumper
                 $translation->appendChild($notesElement);
             }
             $segment = $translation->appendChild($dom->createElement('segment'));
+            if ($this->hasMetadataArrayInfo('segment-attributes', $metadata)) {
+                foreach ($metadata['segment-attributes'] as $name => $value) {
+                    $segment->setAttribute($name, $value);
+                }
+            }
             $s = $segment->appendChild($dom->createElement('source'));
             $s->appendChild($dom->createTextNode($source));
             // Does the target contain characters requiring a CDATA section?

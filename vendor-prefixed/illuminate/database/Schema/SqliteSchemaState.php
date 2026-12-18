@@ -3,6 +3,7 @@
 namespace CbxTaxonomyScoped\Illuminate\Database\Schema;
 
 use CbxTaxonomyScoped\Illuminate\Database\Connection;
+use CbxTaxonomyScoped\Illuminate\Support\Collection;
 class SqliteSchemaState extends SchemaState
 {
     /**
@@ -14,12 +15,12 @@ class SqliteSchemaState extends SchemaState
      */
     public function dump(Connection $connection, $path)
     {
-        with($process = $this->makeProcess($this->baseCommand() . ' .schema'))->setTimeout(null)->mustRun(null, array_merge($this->baseVariables($this->connection->getConfig()), []));
-        $migrations = collect(preg_split("/\r\n|\n|\r/", $process->getOutput()))->filter(function ($line) {
-            return stripos($line, 'sqlite_sequence') === \false && strlen($line) > 0;
-        })->all();
-        $this->files->put($path, implode(\PHP_EOL, $migrations) . \PHP_EOL);
-        $this->appendMigrationData($path);
+        with($process = $this->makeProcess($this->baseCommand() . ' ".schema --indent"'))->setTimeout(null)->mustRun(null, array_merge($this->baseVariables($this->connection->getConfig()), []));
+        $migrations = preg_replace('/CREATE TABLE sqlite_.+?\);[\r\n]+/is', '', $process->getOutput());
+        $this->files->put($path, $migrations . \PHP_EOL);
+        if ($this->hasMigrationTable()) {
+            $this->appendMigrationData($path);
+        }
     }
     /**
      * Append the migration data to the schema dump.
@@ -29,10 +30,8 @@ class SqliteSchemaState extends SchemaState
      */
     protected function appendMigrationData(string $path)
     {
-        with($process = $this->makeProcess($this->baseCommand() . ' ".dump \'' . $this->migrationTable . '\'"'))->mustRun(null, array_merge($this->baseVariables($this->connection->getConfig()), []));
-        $migrations = collect(preg_split("/\r\n|\n|\r/", $process->getOutput()))->filter(function ($line) {
-            return preg_match('/^\s*(--|INSERT\s)/iu', $line) === 1 && strlen($line) > 0;
-        })->all();
+        with($process = $this->makeProcess($this->baseCommand() . ' ".dump \'' . $this->getMigrationTable() . '\'"'))->mustRun(null, array_merge($this->baseVariables($this->connection->getConfig()), []));
+        $migrations = (new Collection(preg_split("/\r\n|\n|\r/", $process->getOutput())))->filter(fn($line) => preg_match('/^\s*(--|INSERT\s)/iu', $line) === 1 && strlen($line) > 0)->all();
         $this->files->append($path, implode(\PHP_EOL, $migrations) . \PHP_EOL);
     }
     /**
@@ -43,6 +42,11 @@ class SqliteSchemaState extends SchemaState
      */
     public function load($path)
     {
+        $database = $this->connection->getDatabaseName();
+        if ($database === ':memory:' || str_contains($database, '?mode=memory') || str_contains($database, '&mode=memory')) {
+            $this->connection->getPdo()->exec($this->files->get($path));
+            return;
+        }
         $process = $this->makeProcess($this->baseCommand() . ' < "${:LARAVEL_LOAD_PATH}"');
         $process->mustRun(null, array_merge($this->baseVariables($this->connection->getConfig()), ['LARAVEL_LOAD_PATH' => $path]));
     }

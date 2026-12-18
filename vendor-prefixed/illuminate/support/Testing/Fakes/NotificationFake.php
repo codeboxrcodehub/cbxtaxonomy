@@ -6,6 +6,7 @@ use Closure;
 use Exception;
 use CbxTaxonomyScoped\Illuminate\Contracts\Notifications\Dispatcher as NotificationDispatcher;
 use CbxTaxonomyScoped\Illuminate\Contracts\Notifications\Factory as NotificationFactory;
+use CbxTaxonomyScoped\Illuminate\Contracts\Queue\ShouldQueue;
 use CbxTaxonomyScoped\Illuminate\Contracts\Translation\HasLocalePreference;
 use CbxTaxonomyScoped\Illuminate\Notifications\AnonymousNotifiable;
 use CbxTaxonomyScoped\Illuminate\Support\Collection;
@@ -13,7 +14,7 @@ use CbxTaxonomyScoped\Illuminate\Support\Str;
 use CbxTaxonomyScoped\Illuminate\Support\Traits\Macroable;
 use CbxTaxonomyScoped\Illuminate\Support\Traits\ReflectsClosures;
 use PHPUnit\Framework\Assert as PHPUnit;
-class NotificationFake implements NotificationDispatcher, NotificationFactory
+class NotificationFake implements Fake, NotificationDispatcher, NotificationFactory
 {
     use Macroable, ReflectsClosures;
     /**
@@ -28,6 +29,12 @@ class NotificationFake implements NotificationDispatcher, NotificationFactory
      * @var string|null
      */
     public $locale;
+    /**
+     * Indicates if notifications should be serialized and restored when pushed to the queue.
+     *
+     * @var bool
+     */
+    protected $serializeAndRestore = \false;
     /**
      * Assert if a notification was sent on-demand based on a truth-test callback.
      *
@@ -79,7 +86,7 @@ class NotificationFake implements NotificationDispatcher, NotificationFactory
      */
     public function assertSentOnDemandTimes($notification, $times = 1)
     {
-        return $this->assertSentToTimes(new AnonymousNotifiable(), $notification, $times);
+        $this->assertSentToTimes(new AnonymousNotifiable(), $notification, $times);
     }
     /**
      * Assert if a notification was sent a number of times.
@@ -127,7 +134,29 @@ class NotificationFake implements NotificationDispatcher, NotificationFactory
      */
     public function assertNothingSent()
     {
-        PHPUnit::assertEmpty($this->notifications, 'Notifications were sent unexpectedly.');
+        $notificationNames = (new Collection($this->notifications))->map(fn($notifiableModels) => (new Collection($notifiableModels))->map(fn($notifiables) => (new Collection($notifiables))->keys()))->flatten()->join("\n- ");
+        PHPUnit::assertEmpty($this->notifications, "The following notifications were sent unexpectedly:\n\n- {$notificationNames}\n");
+    }
+    /**
+     * Assert that no notifications were sent to the given notifiable.
+     *
+     * @param  mixed  $notifiable
+     * @return void
+     *
+     * @throws \Exception
+     */
+    public function assertNothingSentTo($notifiable)
+    {
+        if (is_array($notifiable) || $notifiable instanceof Collection) {
+            if (count($notifiable) === 0) {
+                throw new Exception('No notifiable given.');
+            }
+            foreach ($notifiable as $singleNotifiable) {
+                $this->assertNothingSentTo($singleNotifiable);
+            }
+            return;
+        }
+        PHPUnit::assertEmpty($this->notifications[get_class($notifiable)][$notifiable->getKey()] ?? [], 'Notifications were sent unexpectedly.');
     }
     /**
      * Assert the total amount of times a notification was sent.
@@ -138,23 +167,19 @@ class NotificationFake implements NotificationDispatcher, NotificationFactory
      */
     public function assertSentTimes($notification, $expectedCount)
     {
-        $actualCount = collect($this->notifications)->flatten(1)->reduce(function ($count, $sent) use ($notification) {
-            return $count + count($sent[$notification] ?? []);
-        }, 0);
+        $actualCount = (new Collection($this->notifications))->flatten(1)->reduce(fn($count, $sent) => $count + count($sent[$notification] ?? []), 0);
         PHPUnit::assertSame($expectedCount, $actualCount, "Expected [{$notification}] to be sent {$expectedCount} times, but was sent {$actualCount} times.");
     }
     /**
-     * Assert the total amount of times a notification was sent.
+     * Assert the total count of notification that were sent.
      *
      * @param  int  $expectedCount
-     * @param  string  $notification
      * @return void
-     *
-     * @deprecated Use the assertSentTimes method instead
      */
-    public function assertTimesSent($expectedCount, $notification)
+    public function assertCount($expectedCount)
     {
-        $this->assertSentTimes($notification, $expectedCount);
+        $actualCount = (new Collection($this->notifications))->flatten(3)->count();
+        PHPUnit::assertSame($expectedCount, $actualCount, "Expected {$expectedCount} notifications to be sent, but {$actualCount} were sent.");
     }
     /**
      * Get all of the notifications matching a truth-test callback.
@@ -167,15 +192,11 @@ class NotificationFake implements NotificationDispatcher, NotificationFactory
     public function sent($notifiable, $notification, $callback = null)
     {
         if (!$this->hasSent($notifiable, $notification)) {
-            return collect();
+            return new Collection();
         }
-        $callback = $callback ?: function () {
-            return \true;
-        };
-        $notifications = collect($this->notificationsFor($notifiable, $notification));
-        return $notifications->filter(function ($arguments) use ($callback) {
-            return $callback(...array_values($arguments));
-        })->pluck('notification');
+        $callback = $callback ?: fn() => \true;
+        $notifications = new Collection($this->notificationsFor($notifiable, $notification));
+        return $notifications->filter(fn($arguments) => $callback(...array_values($arguments)))->pluck('notification');
     }
     /**
      * Determine if there are more notifications left to inspect.
@@ -218,7 +239,7 @@ class NotificationFake implements NotificationDispatcher, NotificationFactory
      * @param  array|null  $channels
      * @return void
      */
-    public function sendNow($notifiables, $notification, array $channels = null)
+    public function sendNow($notifiables, $notification, ?array $channels = null)
     {
         if (!$notifiables instanceof Collection && !is_array($notifiables)) {
             $notifiables = [$notifiables];
@@ -229,14 +250,12 @@ class NotificationFake implements NotificationDispatcher, NotificationFactory
             }
             $notifiableChannels = $channels ?: $notification->via($notifiable);
             if (method_exists($notification, 'shouldSend')) {
-                $notifiableChannels = array_filter($notifiableChannels, function ($channel) use ($notification, $notifiable) {
-                    return $notification->shouldSend($notifiable, $channel) !== \false;
-                });
-                if (empty($notifiableChannels)) {
-                    continue;
-                }
+                $notifiableChannels = array_filter($notifiableChannels, fn($channel) => $notification->shouldSend($notifiable, $channel) !== \false);
             }
-            $this->notifications[get_class($notifiable)][$notifiable->getKey()][get_class($notification)][] = ['notification' => $notification, 'channels' => $notifiableChannels, 'notifiable' => $notifiable, 'locale' => $notification->locale ?? $this->locale ?? value(function () use ($notifiable) {
+            if (empty($notifiableChannels)) {
+                continue;
+            }
+            $this->notifications[get_class($notifiable)][$notifiable->getKey()][get_class($notification)][] = ['notification' => $this->serializeAndRestore && $notification instanceof ShouldQueue ? $this->serializeAndRestoreNotification($notification) : $notification, 'channels' => $notifiableChannels, 'notifiable' => $notifiable, 'locale' => $notification->locale ?? $this->locale ?? value(function () use ($notifiable) {
                 if ($notifiable instanceof HasLocalePreference) {
                     return $notifiable->preferredLocale();
                 }
@@ -263,5 +282,35 @@ class NotificationFake implements NotificationDispatcher, NotificationFactory
     {
         $this->locale = $locale;
         return $this;
+    }
+    /**
+     * Specify if notification should be serialized and restored when being "pushed" to the queue.
+     *
+     * @param  bool  $serializeAndRestore
+     * @return $this
+     */
+    public function serializeAndRestore(bool $serializeAndRestore = \true)
+    {
+        $this->serializeAndRestore = $serializeAndRestore;
+        return $this;
+    }
+    /**
+     * Serialize and unserialize the notification to simulate the queueing process.
+     *
+     * @param  mixed  $notification
+     * @return mixed
+     */
+    protected function serializeAndRestoreNotification($notification)
+    {
+        return unserialize(serialize($notification));
+    }
+    /**
+     * Get the notifications that have been sent.
+     *
+     * @return array
+     */
+    public function sentNotifications()
+    {
+        return $this->notifications;
     }
 }

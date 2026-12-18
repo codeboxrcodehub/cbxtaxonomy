@@ -28,7 +28,7 @@ class CBXTaxonomyHelper {
 
 		$connection_params = [
 			"driver"   => "mysql",
-			"host"     => DB_HOST,
+			//"host"     => DB_HOST,
 			"database" => DB_NAME,
 			"username" => DB_USER,
 			"password" => DB_PASSWORD,
@@ -36,6 +36,21 @@ class CBXTaxonomyHelper {
 			//'charset'   => DB_CHARSET,
 			//'collation' => DB_COLLATE,
 		];
+
+		// Parse host and port
+        $host = DB_HOST;
+        $port = null;
+
+        // Handle host like "localhost:3307"
+        if ( strpos( $host, ':' ) !== false ) {
+	        [ $host, $port ] = explode( ':', $host, 2 );
+        }
+
+        $connection_params['host'] = $host;
+
+        if ( ! empty( $port ) ) {
+	        $connection_params['port'] = (int) $port;
+        }
 
 		if ( $wpdb->has_cap( 'collation' ) ) {
 			if ( DB_CHARSET != '' ) {
@@ -48,6 +63,7 @@ class CBXTaxonomyHelper {
 			}
 		}
 
+		//phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
 		$capsule->addConnection( apply_filters( 'cbxwpmigrations_connection_params', $connection_params ) );
 
 		$capsule->setAsGlobal();
@@ -174,6 +190,7 @@ class CBXTaxonomyHelper {
 	 * @since 1.0.0
 	 */
 	public function load_plugin_textdomain() {
+		//phpcs:ignore PluginCheck.CodeAnalysis.DiscouragedFunctions.load_plugin_textdomainFound
 		load_plugin_textdomain( 'cbxtaxonomy', false, CBXTAXONOMY_ROOT_PATH . 'languages/' );
 	}//end method load_plugin_textdomain
 

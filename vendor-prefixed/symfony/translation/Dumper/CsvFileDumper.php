@@ -24,7 +24,7 @@ class CsvFileDumper extends FileDumper
     {
         $handle = fopen('php://memory', 'r+');
         foreach ($messages->all($domain) as $source => $target) {
-            fputcsv($handle, [$source, $target], $this->delimiter, $this->enclosure, '\\');
+            fputcsv($handle, [$source, $target], $this->delimiter, $this->enclosure, '');
         }
         rewind($handle);
         $output = stream_get_contents($handle);
@@ -33,10 +33,8 @@ class CsvFileDumper extends FileDumper
     }
     /**
      * Sets the delimiter and escape character for CSV.
-     *
-     * @return void
      */
-    public function setCsvControl(string $delimiter = ';', string $enclosure = '"')
+    public function setCsvControl(string $delimiter = ';', string $enclosure = '"'): void
     {
         $this->delimiter = $delimiter;
         $this->enclosure = $enclosure;

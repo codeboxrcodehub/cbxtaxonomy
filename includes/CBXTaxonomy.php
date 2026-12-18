@@ -38,9 +38,7 @@ final class CBXTaxonomy {
 
 		$this->include_files();
 
-
-
-		new Hooks();//we are not using the github update checker
+		new Hooks();
 	}//end of method constructor
 
 	/**

@@ -2,7 +2,8 @@
 
 namespace CbxTaxonomyScoped\Illuminate\Database\Events;
 
-class NoPendingMigrations
+use CbxTaxonomyScoped\Illuminate\Contracts\Database\Events\MigrationEvent;
+class NoPendingMigrations implements MigrationEvent
 {
     /**
      * The migration method that was called.
