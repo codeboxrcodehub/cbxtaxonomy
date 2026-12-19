@@ -6,3 +6,14 @@
 .distignore
 .gitignore
 .gitattributes
+
+.env
+.idea/
+.vscode/
+.DS_Store
+.phpunit.cache/
+
+php-scope-config.php
+composer.lock
+README.md
+vendor-prefixed
