@@ -16,6 +16,9 @@
     "files": [
       "includes/cbxtaxonomy-tpl-loader.php",
       "includes/cbxtaxonomy-functions.php"
+    ],
+    "classmap": [
+      "includes/CBXTaxonomy.php"
     ]
   },
   "config": {
