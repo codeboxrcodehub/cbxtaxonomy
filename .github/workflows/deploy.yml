@@ -136,7 +136,7 @@ jobs:
         run: |
           echo "Running PHP-Scoper..."
 
-          php-scoper add-prefix \
+          php-scoper scope \
             --force \
             --config=php-scope-config.php \
             --output-dir=vendor-prefixed
@@ -146,18 +146,22 @@ jobs:
             exit 1
           fi
 
-          # Ensure scoped autoloader exists
-          if [ ! -f "vendor-prefixed/autoload.php" ]; then
-            echo "::error::Scoped autoload.php not found."
-            exit 1
-          fi
+          
+          
 
-          # Replace original vendor directory
-          rm -rf vendor
+      - name: Debug PHP-Scoper output
+        run: |
+          echo "Current directory:"
+          pwd
 
-          mv vendor-prefixed vendor
+          echo "Generated files:"
+          find vendor-prefixed -maxdepth 3 -type f | sort | head -100
 
-          echo "PHP-Scoper completed successfully."
+          echo "Autoload files:"
+          find vendor-prefixed -name "autoload.php" -o -name "autoload_real.php"
+          
+          echo "::error::debuging here."
+          exit 1
 
       # 8. Custom namespace replacement
       - name: Patch Scoped Namespaces
