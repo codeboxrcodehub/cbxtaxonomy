@@ -446,13 +446,19 @@ jobs:
       - name: Create zip file
         run: |
           REPO_NAME=$(basename "$(git rev-parse --show-toplevel)")
+          DIST_DIR="${RUNNER_TEMP}/${REPO_NAME}-dist"
 
-          zip -r "${REPO_NAME}.zip" . \
-            -x '*.git*' \
-            -x '.github/*' \
-            -x '*.distignore*' \
-            -x 'CHANGELOG.txt' \
-            -x 'vendor-prefixed/*'
+          # Create clean distribution directory
+          mkdir -p "$DIST_DIR"
+
+          # Copy plugin files while applying .distignore
+          rsync -a --delete \
+            --exclude-from=".distignore" \
+            ./ "$DIST_DIR/"
+
+          # Create ZIP from distribution directory
+          cd "$DIST_DIR"
+          zip -r "${GITHUB_WORKSPACE}/${REPO_NAME}.zip" .
 
           echo "repo_name=${REPO_NAME}" >> "$GITHUB_ENV"
 

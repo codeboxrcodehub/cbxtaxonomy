@@ -17,3 +17,10 @@ php-scope-config.php
 composer.lock
 README.md
 vendor-prefixed
+
+/tests
+/test
+/coverage
+/.phpunit.result.cache
+/phpunit.xml
+/phpunit.xml.dist
