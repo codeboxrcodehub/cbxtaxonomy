@@ -146,22 +146,18 @@ jobs:
             exit 1
           fi
 
-          
-          
-
-      - name: Debug PHP-Scoper output
+      - name: Ensure scoped autoloader exists
         run: |
-          echo "Current directory:"
-          pwd
+          if [ ! -f "vendor-prefixed/vendor/autoload.php" ]; then
+            echo "::error::Scoped autoload.php not found."
+            exit 1
+          fi           
 
-          echo "Generated files:"
-          find vendor-prefixed -maxdepth 3 -type f | sort | head -100
-
-          echo "Autoload files:"
-          find vendor-prefixed -name "autoload.php" -o -name "autoload_real.php"
-          
-          echo "::error::debuging here."
-          exit 1
+      - name: Replace vendor with scoped vendor
+        run: |
+          rm -rf vendor
+          mv vendor-prefixed/vendor vendor
+          rm -rf vendor-prefixed
 
       # 8. Custom namespace replacement
       - name: Patch Scoped Namespaces
