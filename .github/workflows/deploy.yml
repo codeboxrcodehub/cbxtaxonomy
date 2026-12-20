@@ -443,26 +443,30 @@ jobs:
           '
 
       # 11. Create ZIP
+
       - name: Create zip file
         run: |
           REPO_NAME=$(basename "$(git rev-parse --show-toplevel)")
           DIST_DIR="${RUNNER_TEMP}/${REPO_NAME}-dist"
 
-          # Create clean distribution directory
+          rm -rf "$DIST_DIR"
           mkdir -p "$DIST_DIR"
 
-          # Copy plugin files while applying .distignore
-          rsync -a --delete \
-            --exclude-from=".distignore" \
-            ./ "$DIST_DIR/"
+          # Normalize Windows line endings
+          sed 's/\r$//' "$GITHUB_WORKSPACE/.distignore" > "$RUNNER_TEMP/distignore"
 
-          # Create ZIP from distribution directory
+          # Copy files excluding distribution-ignored paths
+          rsync -a \
+            --exclude-from="$RUNNER_TEMP/distignore" \
+            "$GITHUB_WORKSPACE/" "$DIST_DIR/"
+
+          # Create ZIP
           cd "$DIST_DIR"
-          zip -r "${GITHUB_WORKSPACE}/${REPO_NAME}.zip" .
+          zip -r "$GITHUB_WORKSPACE/${REPO_NAME}.zip" .
 
           echo "repo_name=${REPO_NAME}" >> "$GITHUB_ENV"
 
-          echo "Release ZIP created: ${REPO_NAME}.zip"
+          echo "Release ZIP created: ${REPO_NAME}.zip"      
 
       # 12. Create GitHub Release
       - name: Create Release
